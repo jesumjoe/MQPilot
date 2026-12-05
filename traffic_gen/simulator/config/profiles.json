@@ -1,0 +1,150 @@
+{
+  "version": "1.0",
+  "sim_default_base_epoch": 1796448000.0,
+  "broker": {
+    "host": "172.28.20.10",
+    "port": 1883,
+    "keepalive_s": 15
+  },
+  "devices": {
+    "temp-sensor-01": {
+      "device_id": "temp-sensor-01",
+      "client_id": "temp-sensor-01",
+      "src_ip": "172.28.10.11",
+      "pattern": "periodic",
+      "interval_s": 30.0,
+      "jitter_s": 3.0,
+      "min_interval_s": 5.0,
+      "topic": "devices/temp-sensor-01/telemetry",
+      "command_topics": [],
+      "qos": 0,
+      "retain": false,
+      "payload_schema": "temperature",
+      "payload_bytes_range": [38, 44],
+      "benign_anomalies": {
+        "reconnect_prob_per_min": 0.05,
+        "min_reconnect_cooldown_s": 45.0,
+        "short_burst_prob_per_min": 0.06,
+        "short_burst_count": 2,
+        "short_burst_spacing_s": 0.8
+      }
+    },
+    "humidity-sensor-02": {
+      "device_id": "humidity-sensor-02",
+      "client_id": "humidity-sensor-02",
+      "src_ip": "172.28.10.12",
+      "pattern": "periodic",
+      "interval_s": 60.0,
+      "jitter_s": 5.0,
+      "min_interval_s": 10.0,
+      "topic": "devices/humidity-sensor-02/telemetry",
+      "command_topics": [],
+      "qos": 0,
+      "retain": false,
+      "payload_schema": "humidity",
+      "payload_bytes_range": [38, 44],
+      "benign_anomalies": {
+        "reconnect_prob_per_min": 0.04,
+        "min_reconnect_cooldown_s": 60.0,
+        "short_burst_prob_per_min": 0.05,
+        "short_burst_count": 2,
+        "short_burst_spacing_s": 1.0
+      }
+    },
+    "camera-01": {
+      "device_id": "camera-01",
+      "client_id": "camera-01",
+      "src_ip": "172.28.10.13",
+      "pattern": "periodic_with_bursts",
+      "interval_s": 1.0,
+      "jitter_s": 0.15,
+      "min_interval_s": 0.25,
+      "topic": "devices/camera-01/metadata",
+      "burst_topic": "devices/camera-01/motion",
+      "burst_prob": 0.10,
+      "burst_count_range": [3, 5],
+      "burst_spacing_s": 0.12,
+      "command_topics": [],
+      "qos": 1,
+      "retain": false,
+      "payload_schema": "camera_frame",
+      "payload_bytes_range": [1024, 4096],
+      "benign_anomalies": {
+        "reconnect_prob_per_min": 0.03,
+        "min_reconnect_cooldown_s": 60.0,
+        "short_burst_prob_per_min": 0.05,
+        "short_burst_count": 3,
+        "short_burst_spacing_s": 0.10
+      }
+    },
+    "smart-switch-01": {
+      "device_id": "smart-switch-01",
+      "client_id": "smart-switch-01",
+      "src_ip": "172.28.10.14",
+      "pattern": "poisson_plus_heartbeat",
+      "mean_event_interval_s": 40.0,
+      "heartbeat_interval_s": 300.0,
+      "heartbeat_jitter_s": 10.0,
+      "initial_heartbeat_within_s": 15.0,
+      "topic": "devices/smart-switch-01/state",
+      "heartbeat_topic": "devices/smart-switch-01/heartbeat",
+      "command_topics": ["devices/smart-switch-01/cmd"],
+      "qos": 1,
+      "retain": true,
+      "heartbeat_retain": false,
+      "payload_schema": "switch_state",
+      "payload_bytes_range": [56, 72],
+      "benign_anomalies": {
+        "reconnect_prob_per_min": 0.04,
+        "min_reconnect_cooldown_s": 50.0,
+        "short_burst_prob_per_min": 0.04,
+        "short_burst_count": 2,
+        "short_burst_spacing_s": 0.6
+      }
+    },
+    "door-sensor-01": {
+      "device_id": "door-sensor-01",
+      "client_id": "door-sensor-01",
+      "src_ip": "172.28.10.15",
+      "pattern": "poisson_burst",
+      "mean_event_interval_s": 35.0,
+      "burst_count_range": [2, 4],
+      "burst_spacing_s": 0.5,
+      "topic": "devices/door-sensor-01/events",
+      "command_topics": [],
+      "qos": 1,
+      "retain": false,
+      "payload_schema": "door_event",
+      "payload_bytes_range": [50, 66],
+      "benign_anomalies": {
+        "reconnect_prob_per_min": 0.04,
+        "min_reconnect_cooldown_s": 50.0,
+        "short_burst_prob_per_min": 0.05,
+        "short_burst_count": 2,
+        "short_burst_spacing_s": 0.4
+      }
+    },
+    "smart-plug-01": {
+      "device_id": "smart-plug-01",
+      "client_id": "smart-plug-01",
+      "src_ip": "172.28.10.16",
+      "pattern": "periodic",
+      "interval_s": 10.0,
+      "jitter_s": 1.0,
+      "min_interval_s": 2.0,
+      "topic": "devices/smart-plug-01/telemetry",
+      "command_topics": ["devices/smart-plug-01/cmd"],
+      "qos": 0,
+      "retain": false,
+      "payload_schema": "plug_power",
+      "payload_bytes_range": [76, 84],
+      "benign_anomalies": {
+        "reconnect_prob_per_min": 0.05,
+        "min_reconnect_cooldown_s": 45.0,
+        "short_burst_prob_per_min": 0.06,
+        "short_burst_count": 2,
+        "short_burst_spacing_s": 0.5
+      }
+    }
+  }
+}

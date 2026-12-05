@@ -1,20 +1,33 @@
 %YAML 1.1
 ---
+# MQPilot edge sensor - Suricata 6.0.4 configuration (NFQUEUE IPS mode).
+# Every key below was checked against the 6.0.4 package default
+# (/etc/suricata/suricata.yaml inside the edge_sensor image).
+# Started by setup_edge.sh as:  suricata -c /edge_sensor/suricata.yaml -q 1
+
+## ---------------------------------------------------------------------------
+## Network variables (must match docker-compose.yml networks)
+## ---------------------------------------------------------------------------
 vars:
   address-groups:
-    HOME_NET: "[172.16.0.0/12]"
+    DEVICE_NET: "[172.28.10.0/24]"
+    BROKER_NET: "[172.28.20.0/24]"
+    MQTT_BROKER: "[172.28.20.10]"
+    HOME_NET: "[$DEVICE_NET,$BROKER_NET]"
     EXTERNAL_NET: "!$HOME_NET"
   port-groups:
+    MQTT_PORTS: "1883"
     HTTP_PORTS: "80"
-    SHELLCODE_PORTS: "!80"
-    ORACLE_PORTS: 1521
-    SSH_PORTS: 22
-    DNP3_PORTS: 20000
-    MODBUS_PORTS: 502
-    FILEINFO_PORTS: "any"
-    FTP_PORTS: 21
 
+## ---------------------------------------------------------------------------
+## Logging (persisted: ./edge_sensor/logs is bind-mounted to /edge_sensor/logs)
+## ---------------------------------------------------------------------------
 default-log-dir: /edge_sensor/logs
+
+stats:
+  enabled: yes
+  # 10 s matches the feature extractor's rolling window
+  interval: 10
 
 outputs:
   - fast:
@@ -26,33 +39,97 @@ outputs:
       enabled: yes
       filetype: regular
       filename: eve.json
+      community-id: yes
       types:
         - alert:
             payload: yes
-            payload-buffer-size: 4kb
             payload-printable: yes
-            packet: yes
+            payload-buffer-size: 4kb
+            packet: no
+            metadata: yes
         - drop:
             alerts: yes
+            flows: all
+        - mqtt:
+            # never write MQTT passwords to disk (credential hygiene)
+            passwords: no
         - flow
-        - mqtt
         - stats:
             totals: yes
             threads: no
+            deltas: no
 
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+    - file:
+        enabled: yes
+        level: info
+        filename: suricata.log
+
+## ---------------------------------------------------------------------------
+## NFQUEUE (IPS) - packets reach Suricata via iptables -j NFQUEUE --queue-num 1
+## ---------------------------------------------------------------------------
 nfq:
+  # accept: Suricata issues the final verdict (ACCEPT / DROP)
   mode: accept
-  repeat-mark: 1
-  repeat-mask: 1
-  bypass-mark: 1
-  bypass-mask: 1
+  # if the queue overflows, the kernel accepts packets instead of dropping them
   fail-open: yes
 
+## ---------------------------------------------------------------------------
+## App layer
+## ---------------------------------------------------------------------------
 app-layer:
   protocols:
     mqtt:
       enabled: yes
+      max-msg-length: 1mb
+    tls:
+      enabled: yes
+    http:
+      enabled: yes
+    dns:
+      tcp:
+        enabled: yes
+      udp:
+        enabled: yes
 
+## ---------------------------------------------------------------------------
+## Engine
+## ---------------------------------------------------------------------------
+host-mode: auto
+runmode: autofp
+
+stream:
+  memcap: 64mb
+  # Docker veth pairs use checksum offload; locally generated packets carry
+  # incomplete checksums and would otherwise be ignored by the stream engine.
+  checksum-validation: no
+  # auto => inline mode when running in IPS (NFQ) mode, so drop rules drop
+  # the offending packet before it is forwarded to the broker.
+  inline: auto
+  reassembly:
+    memcap: 256mb
+    depth: 1mb
+    toserver-chunk-size: 2560
+    toclient-chunk-size: 2560
+    randomize-chunk-size: yes
+
+detect:
+  profile: medium
+  sgh-mpm-context: auto
+  inspection-recursion-limit: 3000
+
+## ---------------------------------------------------------------------------
+## Rules
+## ---------------------------------------------------------------------------
 default-rule-path: /edge_sensor/rules
 rule-files:
   - mqpilot.rules
+  - dynamic.rules
+
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
+threshold-file: /etc/suricata/threshold.config

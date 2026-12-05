@@ -1,5 +1,16 @@
 name: mqpilot
-version: '3.8'
+
+x-sim-common: &sim_common
+  build: ./traffic_gen
+  image: mqpilot-simulator:latest
+  cap_add:
+    - NET_ADMIN
+  volumes:
+    - ./traffic_gen:/traffic_gen
+  depends_on:
+    - edge_sensor
+    - iot_broker
+
 services:
   edge_sensor:
     build: ./edge_sensor
@@ -7,21 +18,31 @@ services:
     cap_add:
       - NET_ADMIN
       - NET_RAW
+    sysctls:
+      - net.ipv4.ip_forward=1
     networks:
-      - iot_lan
+      device_net:
+        ipv4_address: 172.28.10.254
+      broker_net:
+        ipv4_address: 172.28.20.254
     volumes:
       - ./edge_sensor:/edge_sensor
+      - ./traffic_gen:/traffic_gen:ro
       - ./Data/PCAP:/pcaps
 
   iot_broker:
     image: eclipse-mosquitto:latest
     container_name: iot_broker
+    cap_add:
+      - NET_ADMIN
     ports:
       - "1883:1883"
     networks:
-      - iot_lan
+      broker_net:
+        ipv4_address: 172.28.20.10
     volumes:
       - ./iot_broker/mosquitto.conf:/mosquitto/config/mosquitto.conf
+    command: /bin/sh -c "ip route replace 172.28.10.0/24 via 172.28.20.254 && exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf"
 
   cloud_tier:
     image: python:3.11-slim
@@ -29,7 +50,8 @@ services:
     ports:
       - "5000:5000"
     networks:
-      - iot_lan
+      broker_net:
+        ipv4_address: 172.28.20.20
     volumes:
       - ./cloud_tier/api:/cloud_tier/api
       - ./edge_sensor/logs:/edge_sensor/logs
@@ -37,15 +59,122 @@ services:
     command: /bin/bash -c "pip install flask && python -m flask run --host=0.0.0.0"
 
   attacker_kali:
-    image: kalilinux/kali-rolling
+    build: ./attacker_kali
     container_name: attacker_kali
     cap_add:
       - NET_ADMIN
       - NET_RAW
+    volumes:
+      - ./traffic_gen:/traffic_gen
     networks:
-      - iot_lan
-    command: /bin/bash -c "apt update && apt install -y hydra mosquitto-clients && tail -f /dev/null"
+      device_net:
+        ipv4_address: 172.28.10.10
+    command: /bin/bash -c "ip route replace 172.28.20.0/24 via 172.28.10.254 && tail -f /dev/null"
+
+  sim_temp_sensor_01:
+    <<: *sim_common
+    container_name: sim_temp_sensor_01
+    environment:
+      - DEVICE_ID=temp-sensor-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: 172.28.10.11
+
+  sim_humidity_sensor_02:
+    <<: *sim_common
+    container_name: sim_humidity_sensor_02
+    environment:
+      - DEVICE_ID=humidity-sensor-02
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: 172.28.10.12
+
+  sim_camera_01:
+    <<: *sim_common
+    container_name: sim_camera_01
+    environment:
+      - DEVICE_ID=camera-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: 172.28.10.13
+
+  sim_smart_switch_01:
+    <<: *sim_common
+    container_name: sim_smart_switch_01
+    environment:
+      - DEVICE_ID=smart-switch-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: 172.28.10.14
+
+  sim_door_sensor_01:
+    <<: *sim_common
+    container_name: sim_door_sensor_01
+    environment:
+      - DEVICE_ID=door-sensor-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: 172.28.10.15
+
+  sim_smart_plug_01:
+    <<: *sim_common
+    container_name: sim_smart_plug_01
+    environment:
+      - DEVICE_ID=smart-plug-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: 172.28.10.16
 
 networks:
-  iot_lan:
+  device_net:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.10.0/24
+  broker_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.20.0/24

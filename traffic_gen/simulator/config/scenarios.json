@@ -1,0 +1,241 @@
+{
+  "version": "1.0",
+  "scenario_name": "stage2_full_attack_catalog",
+  "seed": 20261205,
+  "attacks": [
+    {
+      "attack_id": "atk-01-publish-flood",
+      "device": "temp-sensor-01",
+      "mode": "compromised_device",
+      "attack_type": "publish_flood",
+      "start": 2.0,
+      "end": 8.0,
+      "seed": 202601,
+      "parameters": {
+        "rate_hz": 20.0,
+        "topic": "devices/temp-sensor-01/telemetry",
+        "payload_bytes": 42,
+        "qos": 0
+      }
+    },
+    {
+      "attack_id": "atk-02-topic-scan",
+      "device": "attacker_kali",
+      "mode": "attacker_kali",
+      "attack_type": "topic_scan",
+      "start": 12.0,
+      "end": 18.0,
+      "seed": 202602,
+      "parameters": {
+        "client_id": "scanner-probe-01",
+        "subscribe_topics": ["#", "devices/+/cmd", "admin/config/#", "$SYS/#"],
+        "dwell_s": 1.2
+      }
+    },
+    {
+      "attack_id": "atk-03-connect-bruteforce",
+      "device": "attacker_kali",
+      "mode": "attacker_kali",
+      "attack_type": "connect_bruteforce",
+      "start": 22.0,
+      "end": 28.0,
+      "seed": 202603,
+      "parameters": {
+        "tool": "mosquitto-clients",
+        "client_id_prefix": "kali-bf",
+        "usernames": ["admin", "root", "guest", "test", "admin", "root", "guest", "test", "operator", "service", "iot", "admin"],
+        "passwords": ["admin", "123456", "guest", "test", "password", "toor", "1234", "0000", "operator", "service", "iot123", "changeme"],
+        "topic": "devices/auth/check"
+      }
+    },
+    {
+      "attack_id": "atk-04-c2-beacon",
+      "device": "smart-plug-01",
+      "mode": "compromised_device",
+      "attack_type": "c2_beacon",
+      "start": 32.0,
+      "end": 40.0,
+      "seed": 202604,
+      "parameters": {
+        "interval_s": 2.5,
+        "topic": "devices/smart-plug-01/diag",
+        "signature_marker": "MQPILOT_TEST_SIG",
+        "qos": 1
+      }
+    },
+    {
+      "attack_id": "atk-05-slow-rate-drift",
+      "device": "temp-sensor-01",
+      "mode": "compromised_device",
+      "attack_type": "slow_rate_drift",
+      "start": 44.0,
+      "end": 74.0,
+      "seed": 202605,
+      "parameters": {
+        "initial_interval_s": 8.0,
+        "final_interval_s": 1.2,
+        "steps": 10,
+        "topic": "devices/temp-sensor-01/telemetry",
+        "payload_bytes": 41,
+        "qos": 0
+      }
+    },
+    {
+      "attack_id": "atk-06-cross-profile-mimicry",
+      "device": "humidity-sensor-02",
+      "mode": "compromised_device",
+      "attack_type": "cross_profile_mimicry",
+      "start": 78.0,
+      "end": 90.0,
+      "seed": 202606,
+      "parameters": {
+        "target_profile": "camera-01",
+        "interval_s": 1.0,
+        "payload_bytes_range": [1800, 2800],
+        "topic": "devices/camera-01/metadata",
+        "qos": 1
+      }
+    },
+    {
+      "attack_id": "atk-07-hidden-in-volume",
+      "device": "camera-01",
+      "mode": "compromised_device",
+      "attack_type": "hidden_in_volume",
+      "start": 94.0,
+      "end": 106.0,
+      "seed": 202607,
+      "parameters": {
+        "exfil_count": 5,
+        "exfil_topic_prefix": "devices/camera-01/diag_sync_chunk",
+        "exfil_payload_bytes": 96,
+        "qos": 0
+      }
+    },
+    {
+      "attack_id": "atk-08-identity-spoof",
+      "device": "attacker_kali",
+      "mode": "attacker_kali",
+      "attack_type": "identity_spoof",
+      "start": 110.0,
+      "end": 118.0,
+      "seed": 202608,
+      "parameters": {
+        "spoof_client_id": "temp-sensor-01",
+        "legitimate_ip": "172.28.10.11",
+        "topic": "devices/temp-sensor-01/telemetry",
+        "messages": 4,
+        "forged_temp_c": 98.6
+      }
+    },
+    {
+      "attack_id": "atk-09-canary-access",
+      "device": "door-sensor-01",
+      "mode": "compromised_device",
+      "attack_type": "canary_access",
+      "start": 122.0,
+      "end": 128.0,
+      "seed": 202609,
+      "parameters": {
+        "subscribe_topic": "mqpilot/canary/credentials",
+        "publish_topic": "mqpilot/canary/secrets",
+        "payload": "{\"probe\":\"canary_enum\",\"stage\":2}",
+        "qos": 1
+      }
+    },
+    {
+      "attack_id": "atk-10-qos-retain-abuse",
+      "device": "smart-plug-01",
+      "mode": "compromised_device",
+      "attack_type": "qos_retain_abuse",
+      "start": 132.0,
+      "end": 140.0,
+      "seed": 202610,
+      "parameters": {
+        "topics": [
+          "devices/smart-plug-01/override",
+          "devices/smart-switch-01/override",
+          "devices/broadcast/state_poison"
+        ],
+        "qos": 2,
+        "retain": true,
+        "payload_bytes": 512,
+        "cleanup_retained_on_exit": true
+      }
+    },
+    {
+      "attack_id": "atk-11-threshold-hugging",
+      "device": "smart-switch-01",
+      "mode": "compromised_device",
+      "attack_type": "threshold_hugging",
+      "start": 144.0,
+      "end": 166.0,
+      "seed": 202611,
+      "parameters": {
+        "connects_per_10s_window": 7,
+        "spacing_s": 1.45,
+        "windows": 2,
+        "window_gap_s": 2.5,
+        "topic": "devices/smart-switch-01/heartbeat",
+        "payload_bytes": 64
+      }
+    },
+    {
+      "attack_id": "atk-12-coordinated-botnet",
+      "devices": [
+        "temp-sensor-01",
+        "humidity-sensor-02",
+        "smart-switch-01",
+        "door-sensor-01"
+      ],
+      "mode": "compromised_device",
+      "attack_type": "coordinated_low_rate_botnet",
+      "start": 170.0,
+      "end": 180.0,
+      "seed": 202612,
+      "parameters": {
+        "interval_s": 5.0,
+        "phase_step_s": 0.25,
+        "aggregate_10s_threshold_msgs": 5,
+        "payload_bytes": 48,
+        "qos": 0
+      }
+    },
+    {
+      "attack_id": "atk-13-cross-topic-lateral",
+      "device": "temp-sensor-01",
+      "mode": "compromised_device",
+      "attack_type": "cross_topic_lateral_movement",
+      "start": 204.0,
+      "end": 212.0,
+      "seed": 202613,
+      "parameters": {
+        "command_target_device": "smart-switch-01",
+        "command_topic": "devices/smart-switch-01/cmd",
+        "command_payload": "{\"cmd\":\"FORCE_OFF\",\"src\":\"temp-sensor-01\"}",
+        "eavesdrop_target_device": "camera-01",
+        "eavesdrop_topic": "devices/camera-01/metadata",
+        "qos": 1
+      }
+    }
+  ],
+  "benign_scenarios": [
+    {
+      "scenario_id": "benign-01-normal-sync",
+      "devices": [
+        "temp-sensor-01",
+        "humidity-sensor-02",
+        "camera-01",
+        "smart-switch-01",
+        "door-sensor-01",
+        "smart-plug-01"
+      ],
+      "benign_type": "normal-sync",
+      "start": 216.0,
+      "end": 222.0,
+      "seed": 202614,
+      "parameters": {
+        "max_jitter_s": 1.5
+      }
+    }
+  ]
+}
