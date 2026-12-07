@@ -1,0 +1,9 @@
+{
+  "version": "1.0",
+  "allowed_unjoined_attack_types": [
+    "unintroduced_message",
+    "connect_bruteforce"
+  ],
+  "compare_scales_min_pubs_per_device": 3,
+  "compare_scales_min_passing_devices": 4
+}

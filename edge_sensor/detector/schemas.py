@@ -1,8 +1,13 @@
 from dataclasses import dataclass, asdict
+import json
+import os
 from typing import Dict, List, Optional
 
-# Authoritative Stage 3A Feature Schema (18 numeric features, identical across all devices)
-# Explicitly distinguishes MQTT application-level metrics from raw network packet metrics.
+SCHEMA_VERSION: str = "1.0"
+SCHEMA_FILE_PATH: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), "feature_schema_v1.json")
+WINDOW_CONFIG_PATH: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), "window_config.json")
+
+# Authoritative Stage 4A Frozen Feature Schema v1.0 (19 float64 features, identical across all devices)
 FEATURE_ORDER: List[str] = [
     "mqtt_event_count",
     "mqtt_payload_bytes",
@@ -21,6 +26,7 @@ FEATURE_ORDER: List[str] = [
     "connection_rate",
     "qos0_ratio",
     "qos1_ratio",
+    "qos2_ratio",
     "retain_count",
 ]
 
@@ -31,6 +37,16 @@ LEGACY_FEATURE_ALIASES: Dict[str, str] = {
     "packets_per_second": "mqtt_events_per_second",
     "bytes_per_second": "mqtt_payload_bytes_per_second",
 }
+
+
+def load_schema_v1(path: str = SCHEMA_FILE_PATH) -> dict:
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def load_window_config(path: str = WINDOW_CONFIG_PATH) -> dict:
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
 
 
 @dataclass
@@ -50,6 +66,7 @@ class DeviceFeatureWindow:
     malformed_payload_count: int
     features: Dict[str, float]
     feature_vector: List[float]
+    schema_version: str = SCHEMA_VERSION
 
     def to_dict(self) -> dict:
         return asdict(self)

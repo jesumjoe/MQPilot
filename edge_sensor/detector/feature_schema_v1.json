@@ -1,0 +1,188 @@
+{
+  "schema_version": "1.0",
+  "frozen_stage": "4A",
+  "description": "MQPilot authoritative per-device tumbling-window behavioral feature schema. Contains strictly numeric MQTT traffic features from passive packet header tap; excludes all labels, attack IDs, Suricata alert counts, ground truth, identity strings, and run metadata.",
+  "qos2_justification": "Included because scenarios.json atk-10-qos-retain-abuse explicitly uses MQTT QoS 2 publishes.",
+  "features": [
+    {
+      "index": 0,
+      "name": "mqtt_event_count",
+      "dtype": "float64",
+      "source": "mqtt_tap (eth1 TCP/1883 client->broker frames)",
+      "definition": "Total client-to-broker MQTT control frames (CONNECT, PUBLISH, SUBSCRIBE, DISCONNECT) in [window_start, window_end).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 1,
+      "name": "mqtt_payload_bytes",
+      "dtype": "float64",
+      "source": "mqtt_tap publish.payload_len (or EVE publish.message UTF-8 length)",
+      "definition": "Sum of MQTT PUBLISH application payload byte lengths in the window.",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 2,
+      "name": "mqtt_events_per_second",
+      "dtype": "float64",
+      "source": "derived",
+      "definition": "mqtt_event_count / window_duration (simulated seconds).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 3,
+      "name": "mqtt_payload_bytes_per_second",
+      "dtype": "float64",
+      "source": "derived",
+      "definition": "mqtt_payload_bytes / window_duration (simulated seconds).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 4,
+      "name": "publish_count",
+      "dtype": "float64",
+      "source": "mqtt_tap mqtt.publish",
+      "definition": "Count of client-originated MQTT PUBLISH frames in the window.",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 5,
+      "name": "subscribe_count",
+      "dtype": "float64",
+      "source": "mqtt_tap mqtt.subscribe",
+      "definition": "Count of client-originated MQTT SUBSCRIBE frames in the window.",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 6,
+      "name": "connect_count",
+      "dtype": "float64",
+      "source": "mqtt_tap mqtt.connect",
+      "definition": "Count of client-originated MQTT CONNECT frames in the window.",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 7,
+      "name": "disconnect_count",
+      "dtype": "float64",
+      "source": "mqtt_tap mqtt.disconnect",
+      "definition": "Count of client-originated MQTT DISCONNECT frames in the window.",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 8,
+      "name": "unique_topics",
+      "dtype": "float64",
+      "source": "mqtt_tap publish.topic + subscribe.topics[].topic",
+      "definition": "Cardinality of distinct MQTT topic strings referenced by the client in the window.",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 9,
+      "name": "average_payload_size",
+      "dtype": "float64",
+      "source": "derived from publish payload_len",
+      "definition": "Arithmetic mean of PUBLISH payload byte lengths in the window (0.0 when publish_count == 0).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 10,
+      "name": "maximum_payload_size",
+      "dtype": "float64",
+      "source": "derived from publish payload_len",
+      "definition": "Maximum PUBLISH payload byte length in the window (0.0 when publish_count == 0).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 11,
+      "name": "minimum_payload_size",
+      "dtype": "float64",
+      "source": "derived from publish payload_len",
+      "definition": "Minimum PUBLISH payload byte length in the window (0.0 when publish_count == 0).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 12,
+      "name": "mean_inter_arrival_time",
+      "dtype": "float64",
+      "source": "derived from simulated arrival timestamps",
+      "definition": "Mean delta (in simulated seconds) between sorted client MQTT events in the window (0.0 if < 2 events).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 13,
+      "name": "std_inter_arrival_time",
+      "dtype": "float64",
+      "source": "derived from simulated arrival timestamps",
+      "definition": "Population standard deviation (in simulated seconds) of inter-arrival deltas in the window (0.0 if < 2 events).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 14,
+      "name": "connection_rate",
+      "dtype": "float64",
+      "source": "derived",
+      "definition": "connect_count / window_duration (simulated seconds).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 15,
+      "name": "qos0_ratio",
+      "dtype": "float64",
+      "source": "mqtt_tap publish.qos",
+      "definition": "Fraction of client PUBLISH frames with QoS == 0 (0.0 when publish_count == 0).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 16,
+      "name": "qos1_ratio",
+      "dtype": "float64",
+      "source": "mqtt_tap publish.qos",
+      "definition": "Fraction of client PUBLISH frames with QoS == 1 (0.0 when publish_count == 0).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 17,
+      "name": "qos2_ratio",
+      "dtype": "float64",
+      "source": "mqtt_tap publish.qos",
+      "definition": "Fraction of client PUBLISH frames with QoS == 2 (0.0 when publish_count == 0).",
+      "empty_window_value": 0.0
+    },
+    {
+      "index": 18,
+      "name": "retain_count",
+      "dtype": "float64",
+      "source": "mqtt_tap publish.retain",
+      "definition": "Count of client PUBLISH frames with retain == true in the window.",
+      "empty_window_value": 0.0
+    }
+  ],
+  "legacy_aliases": {
+    "packet_count": "mqtt_event_count",
+    "byte_count": "mqtt_payload_bytes",
+    "packets_per_second": "mqtt_events_per_second",
+    "bytes_per_second": "mqtt_payload_bytes_per_second"
+  },
+  "forbidden_feature_fields": [
+    "label",
+    "is_attack",
+    "attack_id",
+    "attack_type",
+    "benign_anomaly",
+    "benign_type",
+    "alert_count",
+    "drop_count",
+    "signature_id",
+    "sid",
+    "wall_timestamp",
+    "sim_timestamp",
+    "device_id",
+    "client_id",
+    "src_ip",
+    "device_key",
+    "flow_id",
+    "seed",
+    "time_scale",
+    "run_id"
+  ]
+}

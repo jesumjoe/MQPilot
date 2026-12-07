@@ -52,20 +52,22 @@ case "$SCENARIO_ID" in
       u="${USERS[$i]}"
       n=$((i + 1))
       cid="kali-auth-test-$n"
-      mosquitto_pub -h "$BROKER" -i "$cid" -u "$u" -P "synthetic_test_$n" -t "devices/auth/check" -m "probe-$n" || true
-      emit_gt "22.$(printf '%02d' "$n")" "$cid" "connect" "connect_bruteforce" "\"devices/auth/check\"" "0" "false" "7" "$W_START" "$W_END"
+      msg_p="probe-$n"
+      mosquitto_pub -h "$BROKER" -i "$cid" -u "$u" -P "synthetic_test_$n" -t "devices/auth/check" -m "$msg_p" || true
+      emit_gt "22.$(printf '%02d' "$n")" "$cid" "connect" "connect_bruteforce" "\"devices/auth/check\"" "0" "false" "0" "$W_START" "$W_END"
+      emit_gt "22.$(printf '%02d' "$n")" "$cid" "publish" "connect_bruteforce" "\"devices/auth/check\"" "0" "false" "${#msg_p}" "$W_START" "$W_END"
     done
     ;;
 
   atk-08-identity-spoof)
     W_START="2026-12-05T00:01:50.000000Z"
     W_END="2026-12-05T00:01:58.000000Z"
-    CID="temp-sensor-01"
+    CID="${5:-temp-sensor-01}"
     for n in 1 2 3 4; do
       msg="{\"t\":179644811${n},\"c\":98.6,\"u\":\"C\",\"seq\":${n}}"
       plen="${#msg}"
-      mosquitto_pub -h "$BROKER" -i "$CID" -t "devices/temp-sensor-01/telemetry" -m "$msg"
-      emit_gt "50.${n}0" "$CID" "publish" "identity_spoof" "\"devices/temp-sensor-01/telemetry\"" "0" "false" "$plen" "$W_START" "$W_END"
+      mosquitto_pub -h "$BROKER" -i "$CID" -t "devices/${CID}/telemetry" -m "$msg"
+      emit_gt "50.${n}0" "$CID" "publish" "identity_spoof" "\"devices/${CID}/telemetry\"" "0" "false" "$plen" "$W_START" "$W_END"
       sleep 0.4
     done
     ;;

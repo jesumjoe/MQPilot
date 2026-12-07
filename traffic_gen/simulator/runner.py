@@ -75,6 +75,22 @@ class DeviceSimulatorRunner:
                     qos=int(self.profile.get("qos", 0)),
                     retain=bool(self.profile.get("retain", False)),
                 )
+                self.gt_logger.write_event(
+                    sim_offset_s=0.0,
+                    device_id=self.device_id,
+                    client_id=self.profile["client_id"],
+                    src_ip=self.profile["src_ip"],
+                    label="normal",
+                    event_kind="cmd_ack",
+                    start_offset_s=0.0,
+                    end_offset_s=None,
+                    topic=ack_topic,
+                    qos=int(self.profile.get("qos", 0)),
+                    retain=bool(self.profile.get("retain", False)),
+                    payload_bytes=len(ack_payload.encode("utf-8")),
+                    dry_run=False,
+                    extra={"reactive": "cmd_ack"},
+                )
             elif body:
                 print(
                     f"[simulator] received_eavesdrop device={self.device_id} "
@@ -205,6 +221,22 @@ class DeviceSimulatorRunner:
                 if self._client is not None and act.topic is not None:
                     info = self._client.publish(act.topic, "", qos=1, retain=True)
                     info.wait_for_publish(timeout=2.0)
+                    self.gt_logger.write_event(
+                        sim_offset_s=act.sim_offset_s,
+                        device_id=act.device_id,
+                        client_id=act.client_id,
+                        src_ip=act.src_ip,
+                        label="normal",
+                        event_kind="cleanup_retained",
+                        start_offset_s=act.window_start_s,
+                        end_offset_s=act.window_end_s,
+                        topic=act.topic,
+                        qos=1,
+                        retain=True,
+                        payload_bytes=0,
+                        dry_run=False,
+                        extra={"cleanup_retained": True},
+                    )
 
     def run(self, duration_sim_s: float) -> None:
         signal.signal(signal.SIGTERM, self.request_stop)

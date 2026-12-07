@@ -1,0 +1,23 @@
+{
+  "manifest_name": "stage4a_smoke",
+  "version": "1.0",
+  "estimated_wall_minutes": 1.3,
+  "runs": [
+    {
+      "run_id": "smoke_norm_01",
+      "role": "pilot",
+      "seed": 4001,
+      "scenario_set": "normal",
+      "sim_duration_s": 120,
+      "time_scale": 4.0
+    },
+    {
+      "run_id": "smoke_nsync_02",
+      "role": "pilot",
+      "seed": 4002,
+      "scenario_set": "normal-sync",
+      "sim_duration_s": 120,
+      "time_scale": 4.0
+    }
+  ]
+}

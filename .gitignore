@@ -3,5 +3,9 @@ __pycache__/
 edge_sensor/logs/
 edge_sensor/data/
 edge_sensor/models/
-Data/
 traffic_gen/logs/
+data/*
+!data/manifests/
+!data/manifests/*.json
+!data/campaign_summary.md
+!data/failed_runs.txt

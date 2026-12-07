@@ -1,10 +1,11 @@
 from collections import defaultdict
 from datetime import datetime
+import json
 import math
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
-from .schemas import DeviceFeatureWindow, FEATURE_ORDER, LEGACY_FEATURE_ALIASES
+from .schemas import DeviceFeatureWindow, FEATURE_ORDER, LEGACY_FEATURE_ALIASES, SCHEMA_VERSION
 
 
 def parse_eve_timestamp(ts_str: Optional[str]) -> float:
@@ -22,12 +23,7 @@ def parse_eve_timestamp(ts_str: Optional[str]) -> float:
 
 
 def extract_payload_size(pub: Any) -> Tuple[int, bool]:
-    """Return (utf8_byte_length, is_malformed) for an EVE mqtt.publish dict.
-
-    Suricata 6.0.4 emits `mqtt.publish.message` (string) without `payload_len`.
-    Runtime packet tap emits `payload_len` directly without storing payload bytes.
-    Never exposes or stores the message content itself.
-    """
+    """Return (utf8_byte_length, is_malformed) for an EVE/tap mqtt.publish dict."""
     if not isinstance(pub, dict):
         return 0, True
     if "message" in pub:
@@ -72,13 +68,14 @@ class _TumblingBucket:
         self.arrival_times: List[float] = []
         self.qos0_count = 0
         self.qos1_count = 0
+        self.qos2_count = 0
         self.retain_count = 0
         self.malformed_payload_count = 0
 
-    def to_window(self, window_size: float) -> DeviceFeatureWindow:
+    def to_window(self, default_window_size: float) -> DeviceFeatureWindow:
         duration = self.window_end - self.window_start
         if duration <= 0:
-            duration = float(window_size) if window_size > 0 else 1.0
+            duration = float(default_window_size) if default_window_size > 0 else 1.0
 
         if self.payload_sizes:
             avg_payload = float(np.mean(self.payload_sizes))
@@ -116,9 +113,10 @@ class _TumblingBucket:
             "connection_rate": float(self.connect_count) / duration,
             "qos0_ratio": float(self.qos0_count) / pub_denom if self.publish_count > 0 else 0.0,
             "qos1_ratio": float(self.qos1_count) / pub_denom if self.publish_count > 0 else 0.0,
+            "qos2_ratio": float(self.qos2_count) / pub_denom if self.publish_count > 0 else 0.0,
             "retain_count": float(self.retain_count),
         }
-        vector = [features[k] for k in FEATURE_ORDER]
+        vector = [float(features[k]) for k in FEATURE_ORDER]
         return DeviceFeatureWindow(
             device_key=self.device_key,
             client_id=self.client_id,
@@ -133,17 +131,16 @@ class _TumblingBucket:
             malformed_payload_count=self.malformed_payload_count,
             features=features,
             feature_vector=vector,
+            schema_version=SCHEMA_VERSION,
         )
 
 
 class PerDeviceFeatureExtractor:
-    """Stage 3A per-device tumbling-window feature extractor.
+    """Stage 4A per-device tumbling-window feature extractor (Schema v1.0).
 
-    - Half-open tumbling windows [k * window_size, (k + 1) * window_size).
-    - Emits empty windows (zero counts) for every registered device across the observation span.
-    - Supports run-specific timing anchors (wall_clock_start, sim_start, time_scale, seed).
-    - Configurable lateness/watermark (allowed_lateness_s) to handle delayed events safely.
-    - Associates flow_id -> CONNECT -> (src_ip, client_id) and isolates spoofed/unverified identities.
+    - Supports per-device window sizes [sim_start + k*w_d, sim_start + (k+1)*w_d).
+    - Emits empty windows for every registered device across [0, observation_duration_s).
+    - Tracks unjoined_event_count and late_dropped_events for campaign QC.
     """
 
     def __init__(
@@ -156,8 +153,23 @@ class PerDeviceFeatureExtractor:
         time_scale: float = 1.0,
         seed: Optional[int] = None,
         allowed_lateness_s: float = 5.0,
+        device_window_sizes: Optional[Dict[str, float]] = None,
+        window_config_path: Optional[str] = None,
+        allow_ip_fallback: bool = True,
     ) -> None:
         self.window_size = float(window_size)
+        self.device_window_sizes: Dict[str, float] = {}
+        if window_config_path:
+            with open(window_config_path, "r", encoding="utf-8") as fh:
+                wcfg = json.load(fh)
+            if "default_window_s" in wcfg:
+                self.window_size = float(wcfg["default_window_s"])
+            for k, v in wcfg.get("device_windows_s", {}).items():
+                self.device_window_sizes[str(k)] = float(v)
+        if device_window_sizes:
+            for k, v in device_window_sizes.items():
+                self.device_window_sizes[str(k)] = float(v)
+
         self.mqtt_port = int(mqtt_port)
         self.expected_ip_by_client: Dict[str, str] = dict(expected_ip_by_client or {})
         self.expected_client_by_ip: Dict[str, str] = {
@@ -168,6 +180,7 @@ class PerDeviceFeatureExtractor:
         self.time_scale = float(time_scale) if time_scale > 0 else 1.0
         self.seed = seed
         self.allowed_lateness_s = float(allowed_lateness_s)
+        self.allow_ip_fallback = bool(allow_ip_fallback)
 
         self.flow_identities: Dict[Any, Dict[str, Any]] = {}
         self.flow_metadata: Dict[Any, Dict[str, Any]] = {}
@@ -175,19 +188,27 @@ class PerDeviceFeatureExtractor:
         self.spoof_events: List[Dict[str, Any]] = []
         self.malformed_events: int = 0
         self.late_dropped_events: int = 0
+        self.unjoined_event_count: int = 0
         self.raw_mqtt_event_count: int = 0
 
-        # device_key -> {window_index -> _TumblingBucket}
         self._buckets: Dict[str, Dict[int, _TumblingBucket]] = defaultdict(dict)
         self._device_meta: Dict[str, Tuple[str, str, str, bool]] = {}
+        self._closed_before_idx: Dict[str, int] = defaultdict(int)
         for cid, ip in self.expected_ip_by_client.items():
             dk = f"{cid}@{ip}"
             self._device_meta[dk] = (cid, ip, "verified", False)
+            _ = self._closed_before_idx[dk]
 
         self._max_rel_time: float = 0.0
-        self._closed_before_idx: int = 0
         self._watermark_t: float = 0.0
         self._emitted_windows: List[DeviceFeatureWindow] = []
+
+    def window_size_for(self, client_id: str, device_key: str = "") -> float:
+        if client_id in self.device_window_sizes:
+            return self.device_window_sizes[client_id]
+        if device_key in self.device_window_sizes:
+            return self.device_window_sizes[device_key]
+        return self.window_size
 
     def _to_rel_time(self, raw_ts: float) -> float:
         if raw_ts <= 0:
@@ -226,6 +247,7 @@ class PerDeviceFeatureExtractor:
                 self.ip_last_verified_client[src_ip] = cid
             else:
                 status = "missing_connect"
+                self.unjoined_event_count += 1
 
             if spoofed:
                 dkey = f"spoof:{cid}@{src_ip}"
@@ -254,12 +276,15 @@ class PerDeviceFeatureExtractor:
                 info["spoof_detected"],
             )
 
-        if src_ip in self.expected_client_by_ip:
-            cid = self.expected_client_by_ip[src_ip]
-            return f"{cid}@{src_ip}", cid, src_ip, "ip_fallback", False
-        if src_ip in self.ip_last_verified_client:
-            cid = self.ip_last_verified_client[src_ip]
-            return f"{cid}@{src_ip}", cid, src_ip, "ip_fallback", False
+        # Flow lacks a preceding CONNECT record
+        self.unjoined_event_count += 1
+        if self.allow_ip_fallback:
+            if src_ip in self.expected_client_by_ip:
+                cid = self.expected_client_by_ip[src_ip]
+                return f"{cid}@{src_ip}", cid, src_ip, "ip_fallback", False
+            if src_ip in self.ip_last_verified_client:
+                cid = self.ip_last_verified_client[src_ip]
+                return f"{cid}@{src_ip}", cid, src_ip, "ip_fallback", False
 
         return f"unjoined@{src_ip}", "unknown", src_ip, "missing_connect", False
 
@@ -280,12 +305,13 @@ class PerDeviceFeatureExtractor:
         status: str,
         spoofed: bool,
         w_idx: int,
+        w_size: float,
     ) -> _TumblingBucket:
         self._device_meta[dkey] = (cid, src_ip, status, spoofed)
         b = self._buckets[dkey].get(w_idx)
         if b is None:
-            ws = self.sim_start + w_idx * self.window_size
-            we = ws + self.window_size
+            ws = self.sim_start + w_idx * w_size
+            we = ws + w_size
             b = _TumblingBucket(dkey, cid, src_ip, w_idx, ws, we, status, spoofed)
             self._buckets[dkey][w_idx] = b
         return b
@@ -293,23 +319,25 @@ class PerDeviceFeatureExtractor:
     def _advance_watermark(self, rel_t: float) -> List[DeviceFeatureWindow]:
         if rel_t > self._watermark_t:
             self._watermark_t = rel_t
-        safe_end = self._watermark_t - self.allowed_lateness_s
+        safe_end = self._watermark_t - (self.allowed_lateness_s * self.time_scale if self.allowed_lateness_s > 0 else 0.0)
         if safe_end <= 0:
             return []
-        close_until_idx = int(math.floor(safe_end / self.window_size))
         newly_emitted: List[DeviceFeatureWindow] = []
-        while self._closed_before_idx < close_until_idx:
-            idx = self._closed_before_idx
-            for dkey in sorted(self._device_meta):
-                cid, ip, st, sp = self._device_meta[dkey]
-                bucket = self._buckets[dkey].pop(idx, None)
+        for dkey in sorted(self._device_meta):
+            cid, ip, st, sp = self._device_meta[dkey]
+            w_size = self.window_size_for(cid, dkey)
+            close_until_idx = int(math.floor(safe_end / w_size))
+            cur_idx = self._closed_before_idx[dkey]
+            while cur_idx < close_until_idx:
+                bucket = self._buckets[dkey].pop(cur_idx, None)
                 if bucket is None:
-                    ws = self.sim_start + idx * self.window_size
-                    bucket = _TumblingBucket(dkey, cid, ip, idx, ws, ws + self.window_size, st, sp)
-                win = bucket.to_window(self.window_size)
+                    ws = self.sim_start + cur_idx * w_size
+                    bucket = _TumblingBucket(dkey, cid, ip, cur_idx, ws, ws + w_size, st, sp)
+                win = bucket.to_window(w_size)
                 newly_emitted.append(win)
                 self._emitted_windows.append(win)
-            self._closed_before_idx += 1
+                cur_idx += 1
+            self._closed_before_idx[dkey] = cur_idx
         return newly_emitted
 
     def process_event(self, event: Dict[str, Any]) -> List[DeviceFeatureWindow]:
@@ -341,13 +369,14 @@ class PerDeviceFeatureExtractor:
         if rel_t > self._max_rel_time:
             self._max_rel_time = rel_t
 
-        w_idx = int(math.floor(rel_t / self.window_size))
-        if w_idx < self._closed_before_idx:
+        dkey, cid, src_ip, status, spoofed = self._resolve_identity(event)
+        w_size = self.window_size_for(cid, dkey)
+        w_idx = int(math.floor(rel_t / w_size))
+        if w_idx < self._closed_before_idx[dkey]:
             self.late_dropped_events += 1
             return []
 
-        dkey, cid, src_ip, status, spoofed = self._resolve_identity(event)
-        bucket = self._get_bucket(dkey, cid, src_ip, status, spoofed, w_idx)
+        bucket = self._get_bucket(dkey, cid, src_ip, status, spoofed, w_idx, w_size)
         bucket.arrival_times.append(self.sim_start + rel_t)
         bucket.mqtt_event_count += 1
 
@@ -380,41 +409,43 @@ class PerDeviceFeatureExtractor:
                     bucket.qos0_count += 1
                 elif qos == 1:
                     bucket.qos1_count += 1
+                elif qos == 2:
+                    bucket.qos2_count += 1
                 if pub.get("retain") is True:
                     bucket.retain_count += 1
 
         return self._advance_watermark(rel_t)
 
     def flush_all(self, observation_duration_s: Optional[float] = None) -> List[DeviceFeatureWindow]:
-        """Finalize all remaining windows up to observation_duration_s (or max seen time)."""
-        if observation_duration_s is not None:
-            total_windows = int(math.ceil(float(observation_duration_s) / self.window_size))
-        else:
-            max_idx = self._closed_before_idx
-            for d_map in self._buckets.values():
-                if d_map:
-                    max_idx = max(max_idx, max(d_map.keys()) + 1)
-            total_windows = max(max_idx, int(math.floor(self._max_rel_time / self.window_size)) + 1)
-
+        """Finalize all remaining windows up to observation_duration_s (or max seen time) per device."""
         out: List[DeviceFeatureWindow] = list(self._emitted_windows)
         self._emitted_windows.clear()
 
-        for idx in range(self._closed_before_idx, total_windows):
-            for dkey in sorted(self._device_meta):
-                cid, ip, st, sp = self._device_meta[dkey]
+        for dkey in sorted(self._device_meta):
+            cid, ip, st, sp = self._device_meta[dkey]
+            w_size = self.window_size_for(cid, dkey)
+            cur_closed = self._closed_before_idx[dkey]
+            if observation_duration_s is not None:
+                total_windows = int(math.ceil(float(observation_duration_s) / w_size))
+            else:
+                d_map = self._buckets.get(dkey, {})
+                max_idx = (max(d_map.keys()) + 1) if d_map else 0
+                total_windows = max(cur_closed, max_idx, int(math.floor(self._max_rel_time / w_size)) + 1)
+
+            for idx in range(cur_closed, total_windows):
                 bucket = self._buckets[dkey].pop(idx, None)
                 if bucket is None:
-                    ws = self.sim_start + idx * self.window_size
-                    bucket = _TumblingBucket(dkey, cid, ip, idx, ws, ws + self.window_size, st, sp)
-                out.append(bucket.to_window(self.window_size))
+                    ws = self.sim_start + idx * w_size
+                    bucket = _TumblingBucket(dkey, cid, ip, idx, ws, ws + w_size, st, sp)
+                out.append(bucket.to_window(w_size))
+            self._closed_before_idx[dkey] = total_windows
 
-        self._closed_before_idx = total_windows
         out.sort(key=lambda w: (w.device_key, w.window_index))
         return out
 
 
 class FeatureExtractor:
-    """Backward-compatible single-window extractor with Stage 3A schema & legacy aliases."""
+    """Backward-compatible single-window extractor with Schema v1.0 & legacy aliases."""
 
     def __init__(self, window_size: float = 10.0, mqtt_port: int = 1883) -> None:
         self.window_size = float(window_size)
@@ -430,6 +461,7 @@ class FeatureExtractor:
         self.disconnect_count = 0
         self.qos0_count = 0
         self.qos1_count = 0
+        self.qos2_count = 0
         self.retain_count = 0
         self.malformed_payload_count = 0
         self.topics: set = set()
@@ -491,6 +523,8 @@ class FeatureExtractor:
                     self.qos0_count += 1
                 elif qos == 1:
                     self.qos1_count += 1
+                elif qos == 2:
+                    self.qos2_count += 1
                 if pub.get("retain") is True:
                     self.retain_count += 1
 
@@ -531,9 +565,10 @@ class FeatureExtractor:
             "connection_rate": float(self.connect_count) / elapsed,
             "qos0_ratio": float(self.qos0_count) / pub_denom if self.publish_count > 0 else 0.0,
             "qos1_ratio": float(self.qos1_count) / pub_denom if self.publish_count > 0 else 0.0,
+            "qos2_ratio": float(self.qos2_count) / pub_denom if self.publish_count > 0 else 0.0,
             "retain_count": float(self.retain_count),
         }
-        vector = [features[k] for k in FEATURE_ORDER]
+        vector = [float(features[k]) for k in FEATURE_ORDER]
         for legacy_k, new_k in LEGACY_FEATURE_ALIASES.items():
             features[legacy_k] = features[new_k]
         return vector, features

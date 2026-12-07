@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "default_window_s": 10.0,
+  "device_windows_s": {
+    "temp-sensor-01": 10.0,
+    "humidity-sensor-02": 10.0,
+    "camera-01": 10.0,
+    "smart-switch-01": 10.0,
+    "door-sensor-01": 10.0,
+    "smart-plug-01": 10.0
+  }
+}

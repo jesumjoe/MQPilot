@@ -1,0 +1,16 @@
+{
+  "manifest_name": "stage4a_spaced_val",
+  "description": "Short 3-attack spaced_attack_catalog validation (~26s wall at scale 10)",
+  "runs": [
+    {
+      "run_id": "spaced_val_s5501",
+      "role": "dev_attack",
+      "seed": 5501,
+      "time_scale": 10.0,
+      "sim_duration_s": 262.0,
+      "scenario_set": "spaced_attack_catalog",
+      "spaced_gap_s": 60.0,
+      "spaced_attack_ids": ["atk-01-publish-flood", "atk-04-c2-beacon", "atk-08-identity-spoof"]
+    }
+  ]
+}

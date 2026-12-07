@@ -1,0 +1,9 @@
+{
+  "manifest_name": "stage4a_fix_val",
+  "version": "1.0",
+  "runs": [
+    {"run_id": "fix_val_norm_s10", "role": "pilot", "seed": 4601, "scenario_set": "normal", "sim_duration_s": 120, "time_scale": 10.0},
+    {"run_id": "fix_val_norm_s1", "role": "pilot", "seed": 4602, "scenario_set": "normal", "sim_duration_s": 60, "time_scale": 1.0},
+    {"run_id": "fix_val_atk_s10", "role": "pilot", "seed": 4603, "scenario_set": "full_attack_catalog", "sim_duration_s": 240, "time_scale": 10.0}
+  ]
+}

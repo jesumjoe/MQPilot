@@ -5,6 +5,7 @@ import sys
 from typing import Any, Dict, Optional
 
 from .ground_truth import GroundTruthLogger
+from .planner import generate_spaced_scenario
 from .runner import DeviceSimulatorRunner
 
 
@@ -74,6 +75,27 @@ def parse_args(argv: Optional[list] = None) -> argparse.Namespace:
         action="store_true",
         help="Export deterministic planned schedule to --ground-truth without network I/O",
     )
+    p.add_argument(
+        "--spaced-schedule",
+        action="store_true",
+        help="Transform --scenario into spaced_attack_catalog using --seed and --spaced-gap-s",
+    )
+    p.add_argument(
+        "--spaced-gap-s",
+        type=float,
+        default=600.0,
+        help="Normal-traffic gap in simulated seconds before/between/after spaced attacks",
+    )
+    p.add_argument(
+        "--spaced-attack-ids",
+        default="",
+        help="Optional comma-separated attack_id subset for spaced_attack_catalog",
+    )
+    p.add_argument(
+        "--dry-run-spaced",
+        action="store_true",
+        help="Print spaced_attack_catalog schedule and simulated hours without running",
+    )
     return p.parse_args(argv)
 
 
@@ -81,6 +103,17 @@ def main(argv: Optional[list] = None) -> int:
     args = parse_args(argv)
     profiles_cfg = load_json(args.profiles)
     scenario_cfg = load_json(args.scenario) if args.scenario else None
+    if (args.spaced_schedule or args.dry_run_spaced) and scenario_cfg is not None:
+        subset = [x.strip() for x in args.spaced_attack_ids.split(",") if x.strip()] or None
+        scenario_cfg, total_spaced_s = generate_spaced_scenario(
+            scenario_cfg, profiles_cfg, seed=args.seed, gap_s=args.spaced_gap_s, only_attack_ids=subset
+        )
+        if args.dry_run_spaced:
+            print(f"spaced_attack_catalog seed={args.seed} gap_s={args.spaced_gap_s} total_sim_s={total_spaced_s} ({total_spaced_s/3600.0:.2f} sim hours)")
+            for a in scenario_cfg["attacks"]:
+                tgt = ",".join(a["devices"]) if "devices" in a else a.get("device")
+                print(f"  {a['attack_id']:<28} type={a['attack_type']:<28} target={tgt:<20} [{a['start']}s .. {a['end']}s]")
+            return 0
     sim_base_epoch = (
         float(args.sim_base_epoch)
         if args.sim_base_epoch is not None

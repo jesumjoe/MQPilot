@@ -1,0 +1,64 @@
+{
+  "manifest_name": "stage4a_pilot",
+  "version": "1.0",
+  "estimated_wall_minutes": 63.0,
+  "notes": "Includes same-seed (4401) 20-sim-min normal runs at scale 1 and scale 10 for tools/compare_scales.py.",
+  "runs": [
+    {
+      "run_id": "pilot_train_01",
+      "role": "train",
+      "seed": 4101,
+      "scenario_set": "normal",
+      "sim_duration_s": 1200,
+      "time_scale": 10.0
+    },
+    {
+      "run_id": "pilot_train_02",
+      "role": "train",
+      "seed": 4102,
+      "scenario_set": "normal",
+      "sim_duration_s": 1200,
+      "time_scale": 10.0
+    },
+    {
+      "run_id": "pilot_val_01",
+      "role": "val",
+      "seed": 4201,
+      "scenario_set": "normal",
+      "sim_duration_s": 1200,
+      "time_scale": 1.0
+    },
+    {
+      "run_id": "pilot_atk_s10_01",
+      "role": "pilot",
+      "seed": 4301,
+      "scenario_set": "full_attack_catalog",
+      "sim_duration_s": 240,
+      "time_scale": 10.0
+    },
+    {
+      "run_id": "pilot_scale1_s4401",
+      "role": "pilot",
+      "seed": 4401,
+      "scenario_set": "normal",
+      "sim_duration_s": 1200,
+      "time_scale": 1.0
+    },
+    {
+      "run_id": "pilot_scale10_s4401",
+      "role": "pilot",
+      "seed": 4401,
+      "scenario_set": "normal",
+      "sim_duration_s": 1200,
+      "time_scale": 10.0
+    },
+    {
+      "run_id": "pilot_nsync_01",
+      "role": "pilot",
+      "seed": 4501,
+      "scenario_set": "normal-sync",
+      "sim_duration_s": 960,
+      "time_scale": 1.0
+    }
+  ]
+}

@@ -639,6 +639,100 @@ def build_benign_scenario_actions(
     ]
 
 
+ALL_SIM_DEVICES = [
+    "temp-sensor-01",
+    "humidity-sensor-02",
+    "camera-01",
+    "smart-switch-01",
+    "door-sensor-01",
+    "smart-plug-01",
+]
+
+# Eligible target devices per attack_type for seed-rotated spaced schedules
+SPACED_ELIGIBILITY: Dict[str, List[str]] = {
+    "publish_flood": ALL_SIM_DEVICES,
+    "c2_beacon": ALL_SIM_DEVICES,
+    "slow_rate_drift": ALL_SIM_DEVICES,
+    "cross_profile_mimicry": ["temp-sensor-01", "humidity-sensor-02", "smart-switch-01", "door-sensor-01", "smart-plug-01"],
+    "hidden_in_volume": ["camera-01"],
+    "canary_access": ALL_SIM_DEVICES,
+    "qos_retain_abuse": ALL_SIM_DEVICES,
+    "threshold_hugging": ALL_SIM_DEVICES,
+    "cross_topic_lateral_movement": ["temp-sensor-01", "humidity-sensor-02", "door-sensor-01", "smart-plug-01"],
+    "coordinated_low_rate_botnet": ALL_SIM_DEVICES,
+    "topic_scan": ["attacker_kali"],
+    "connect_bruteforce": ["attacker_kali"],
+    "identity_spoof": ["attacker_kali"],
+}
+
+
+def generate_spaced_scenario(
+    scenario_cfg: Dict[str, Any],
+    profiles_cfg: Dict[str, Any],
+    seed: int,
+    gap_s: float = 600.0,
+    only_attack_ids: Optional[List[str]] = None,
+) -> Tuple[Dict[str, Any], float]:
+    """Build a spaced_attack_catalog where each attack runs ALONE with >= gap_s normal traffic before & after."""
+    rng = derive_rng(seed, "spaced_attack_catalog")
+    raw_attacks = [
+        json.loads(json.dumps(a))
+        for a in scenario_cfg.get("attacks", [])
+        if not only_attack_ids or a.get("attack_id") in only_attack_ids
+    ]
+    rng.shuffle(raw_attacks)
+
+    spaced_attacks: List[Dict[str, Any]] = []
+    cursor = float(gap_s)
+    devices_map = profiles_cfg.get("devices", {})
+
+    for idx, atk in enumerate(raw_attacks):
+        dur = max(1.0, float(atk["end"]) - float(atk["start"]))
+        atype = atk["attack_type"]
+        elig = SPACED_ELIGIBILITY.get(atype, ALL_SIM_DEVICES)
+
+        atk["start"] = round(cursor, 2)
+        atk["end"] = round(cursor + dur, 2)
+
+        if atype == "coordinated_low_rate_botnet":
+            chosen = sorted(rng.sample(elig, k=min(4, len(elig))))
+            atk["devices"] = chosen
+        elif elig == ["attacker_kali"]:
+            atk["device"] = "attacker_kali"
+            if atype == "identity_spoof":
+                victim = rng.choice(ALL_SIM_DEVICES)
+                atk["parameters"]["spoof_client_id"] = victim
+                atk["parameters"]["legitimate_ip"] = devices_map.get(victim, {}).get("src_ip", "172.28.10.11")
+                atk["parameters"]["topic"] = f"devices/{victim}/telemetry"
+        else:
+            target = rng.choice(elig)
+            atk["device"] = target
+            params = atk.setdefault("parameters", {})
+            if "topic" in params and atype != "cross_profile_mimicry":
+                params["topic"] = devices_map.get(target, {}).get("topic", f"devices/{target}/telemetry")
+            if atype == "cross_topic_lateral_movement":
+                cmd_target = "smart-switch-01" if target != "smart-switch-01" else "smart-plug-01"
+                params["command_target_device"] = cmd_target
+                params["command_topic"] = f"devices/{cmd_target}/cmd"
+                params["command_payload"] = f'{{"cmd":"FORCE_OFF","src":"{target}"}}'
+            elif atype == "qos_retain_abuse":
+                params["topics"] = [f"devices/{target}/override", "devices/broadcast/state_poison"]
+
+        spaced_attacks.append(atk)
+        cursor = atk["end"] + float(gap_s)
+
+    out_cfg = {
+        "version": scenario_cfg.get("version", "1.0"),
+        "scenario_name": "spaced_attack_catalog",
+        "seed": seed,
+        "gap_s": gap_s,
+        "total_sim_duration_s": round(cursor, 2),
+        "attacks": spaced_attacks,
+        "benign_scenarios": [],
+    }
+    return out_cfg, round(cursor, 2)
+
+
 def prepare_attacks_for_device(
     scenario_cfg: Optional[Dict[str, Any]],
     device_id: str,

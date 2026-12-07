@@ -1,0 +1,44 @@
+{
+  "manifest_name": "stage4a_full",
+  "description": "Stage 4A full dataset campaign (~8.5h wall): disjoint seeds, spaced_attack_catalog (13 attacks with >=600s normal gaps), scale 10 + scale 1 controls.",
+  "runs": [
+    {"run_id": "train_normal_s6001", "role": "train", "seed": 6001, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6002", "role": "train", "seed": 6002, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6003", "role": "train", "seed": 6003, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6004", "role": "train", "seed": 6004, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6005", "role": "train", "seed": 6005, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6006", "role": "train", "seed": 6006, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6007", "role": "train", "seed": 6007, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6008", "role": "train", "seed": 6008, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6009", "role": "train", "seed": 6009, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6010", "role": "train", "seed": 6010, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6011", "role": "train", "seed": 6011, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "train_normal_s6012", "role": "train", "seed": 6012, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+
+    {"run_id": "val_normal_s6101", "role": "val", "seed": 6101, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "val_normal_s6102", "role": "val", "seed": 6102, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "val_normal_s6103", "role": "val", "seed": 6103, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "val_normal_s6104", "role": "val", "seed": 6104, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "val_normal_s6105", "role": "val", "seed": 6105, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "val_normal_s6106", "role": "val", "seed": 6106, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+
+    {"run_id": "test_normal_s6201", "role": "test", "seed": 6201, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "test_normal_s6202", "role": "test", "seed": 6202, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "test_normal_s6203", "role": "test", "seed": 6203, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "test_normal_s6204", "role": "test", "seed": 6204, "time_scale": 10.0, "sim_duration_s": 7200.0, "scenario_set": "none"},
+    {"run_id": "test_normal_s1_s6205", "role": "test", "seed": 6205, "time_scale": 1.0, "sim_duration_s": 3600.0, "scenario_set": "none"},
+    {"run_id": "test_normal_sync_s6206", "role": "test", "seed": 6206, "time_scale": 10.0, "sim_duration_s": 1800.0, "scenario_set": "normal-sync"},
+
+    {"run_id": "dev_attack_s6301", "role": "dev_attack", "seed": 6301, "time_scale": 10.0, "sim_duration_s": 8542.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0},
+    {"run_id": "dev_attack_s6302", "role": "dev_attack", "seed": 6302, "time_scale": 10.0, "sim_duration_s": 8542.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0},
+    {"run_id": "dev_attack_s6303", "role": "dev_attack", "seed": 6303, "time_scale": 10.0, "sim_duration_s": 8542.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0},
+
+    {"run_id": "test_attack_s6401", "role": "test_attack", "seed": 6401, "time_scale": 10.0, "sim_duration_s": 8542.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0},
+    {"run_id": "test_attack_s6402", "role": "test_attack", "seed": 6402, "time_scale": 10.0, "sim_duration_s": 8542.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0},
+    {"run_id": "test_attack_s6403", "role": "test_attack", "seed": 6403, "time_scale": 10.0, "sim_duration_s": 8542.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0},
+    {"run_id": "test_attack_s6404", "role": "test_attack", "seed": 6404, "time_scale": 10.0, "sim_duration_s": 8542.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0},
+    {"run_id": "test_attack_s6405", "role": "test_attack", "seed": 6405, "time_scale": 10.0, "sim_duration_s": 8542.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0},
+    {"run_id": "test_attack_s6406", "role": "test_attack", "seed": 6406, "time_scale": 10.0, "sim_duration_s": 8542.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0},
+    {"run_id": "test_attack_s1_4atk_s6407", "role": "test_attack", "seed": 6407, "time_scale": 1.0, "sim_duration_s": 3034.0, "scenario_set": "spaced_attack_catalog", "spaced_gap_s": 600.0, "spaced_attack_ids": ["atk-01-publish-flood", "atk-04-c2-beacon", "atk-06-cross-profile-mimicry", "atk-08-identity-spoof"]}
+  ]
+}
