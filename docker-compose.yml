@@ -28,6 +28,7 @@ services:
     volumes:
       - ./edge_sensor:/edge_sensor
       - ./traffic_gen:/traffic_gen:ro
+      - ./models:/models:ro
       - ./Data/PCAP:/pcaps
 
   iot_broker:

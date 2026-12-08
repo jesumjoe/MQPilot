@@ -1,0 +1,16 @@
+{
+  "manifest_name": "stage4b2a_mini_val",
+  "description": "Miniature 3-attack spaced validation (~28.4s wall at scale 10, 1-minute gaps)",
+  "runs": [
+    {
+      "run_id": "dev_extra_minival_s7001",
+      "role": "dev_attack",
+      "seed": 7001,
+      "time_scale": 10.0,
+      "sim_duration_s": 284.0,
+      "scenario_set": "spaced_attack_catalog",
+      "spaced_gap_s": 60.0,
+      "spaced_attack_ids": ["atk-01-publish-flood", "atk-05-slow-rate-drift", "atk-10-qos-retain-abuse"]
+    }
+  ]
+}

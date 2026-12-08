@@ -1,0 +1,84 @@
+{
+  "temp-sensor-01": {
+    "window_s": 120,
+    "rate_p50": 0.0333,
+    "rate_p95": 0.05,
+    "rate_p99": 0.0583,
+    "avg_payload_p50": 39.25,
+    "qos0_mean": 1.0,
+    "qos1_mean": 0.0,
+    "qos2_mean": 0.0,
+    "allowed_topics": [
+      "devices/temp-sensor-01/telemetry"
+    ]
+  },
+  "humidity-sensor-02": {
+    "window_s": 300,
+    "rate_p50": 0.0167,
+    "rate_p95": 0.03,
+    "rate_p99": 0.0367,
+    "avg_payload_p50": 39.4,
+    "qos0_mean": 1.0,
+    "qos1_mean": 0.0,
+    "qos2_mean": 0.0,
+    "allowed_topics": [
+      "devices/humidity-sensor-02/telemetry"
+    ]
+  },
+  "camera-01": {
+    "window_s": 60,
+    "rate_p50": 1.3333,
+    "rate_p95": 1.55,
+    "rate_p99": 1.6667,
+    "avg_payload_p50": 2558.88,
+    "qos0_mean": 0.0,
+    "qos1_mean": 1.0,
+    "qos2_mean": 0.0,
+    "allowed_topics": [
+      "devices/camera-01/metadata",
+      "devices/camera-01/motion"
+    ]
+  },
+  "smart-switch-01": {
+    "window_s": 300,
+    "rate_p50": 0.03,
+    "rate_p95": 0.05,
+    "rate_p99": 0.06,
+    "avg_payload_p50": 63.75,
+    "qos0_mean": 0.0,
+    "qos1_mean": 1.0,
+    "qos2_mean": 0.0,
+    "allowed_topics": [
+      "devices/smart-switch-01/cmd",
+      "devices/smart-switch-01/heartbeat",
+      "devices/smart-switch-01/state"
+    ]
+  },
+  "door-sensor-01": {
+    "window_s": 300,
+    "rate_p50": 0.0867,
+    "rate_p95": 0.1433,
+    "rate_p99": 0.1613,
+    "avg_payload_p50": 57.71,
+    "qos0_mean": 0.0,
+    "qos1_mean": 1.0,
+    "qos2_mean": 0.0,
+    "allowed_topics": [
+      "devices/door-sensor-01/events"
+    ]
+  },
+  "smart-plug-01": {
+    "window_s": 300,
+    "rate_p50": 0.1033,
+    "rate_p95": 0.1167,
+    "rate_p99": 0.1267,
+    "avg_payload_p50": 81.0,
+    "qos0_mean": 1.0,
+    "qos1_mean": 0.0,
+    "qos2_mean": 0.0,
+    "allowed_topics": [
+      "devices/smart-plug-01/cmd",
+      "devices/smart-plug-01/telemetry"
+    ]
+  }
+}

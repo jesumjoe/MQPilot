@@ -5,7 +5,7 @@ import sys
 from typing import Any, Dict, Optional
 
 from .ground_truth import GroundTruthLogger
-from .planner import generate_spaced_scenario
+from .planner import generate_factorial_scenario, generate_spaced_scenario
 from .runner import DeviceSimulatorRunner
 
 
@@ -96,6 +96,16 @@ def parse_args(argv: Optional[list] = None) -> argparse.Namespace:
         action="store_true",
         help="Print spaced_attack_catalog schedule and simulated hours without running",
     )
+    p.add_argument(
+        "--factorial-schedule",
+        action="store_true",
+        help="Transform --scenario into spaced_attack_factorial using --seed and --spaced-gap-s",
+    )
+    p.add_argument(
+        "--dry-run-factorial",
+        action="store_true",
+        help="Print spaced_attack_factorial schedule, sim hours, and scale-10 wall time without running",
+    )
     return p.parse_args(argv)
 
 
@@ -103,7 +113,19 @@ def main(argv: Optional[list] = None) -> int:
     args = parse_args(argv)
     profiles_cfg = load_json(args.profiles)
     scenario_cfg = load_json(args.scenario) if args.scenario else None
-    if (args.spaced_schedule or args.dry_run_spaced) and scenario_cfg is not None:
+    if (args.factorial_schedule or args.dry_run_factorial) and scenario_cfg is not None:
+        subset = [x.strip() for x in args.spaced_attack_ids.split(",") if x.strip()] or None
+        scenario_cfg, total_fact_s = generate_factorial_scenario(
+            scenario_cfg, profiles_cfg, seed=args.seed, gap_s=args.spaced_gap_s, only_attack_ids=subset
+        )
+        if args.dry_run_factorial:
+            wall_s10 = total_fact_s / 10.0
+            print(f"spaced_attack_factorial seed={args.seed} gap_s={args.spaced_gap_s} instances={len(scenario_cfg['attacks'])} total_sim_s={total_fact_s} ({total_fact_s/3600.0:.2f} sim hours, ~{wall_s10/3600.0:.2f}h wall @ scale 10)")
+            for a in scenario_cfg["attacks"]:
+                tgt = ",".join(a["devices"]) if "devices" in a else a.get("device")
+                print(f"  {a['attack_id']:28s} type={a['attack_type']:28s} target={tgt:20s} [{a['start']}s .. {a['end']}s]")
+            return 0
+    elif (args.spaced_schedule or args.dry_run_spaced) and scenario_cfg is not None:
         subset = [x.strip() for x in args.spaced_attack_ids.split(",") if x.strip()] or None
         scenario_cfg, total_spaced_s = generate_spaced_scenario(
             scenario_cfg, profiles_cfg, seed=args.seed, gap_s=args.spaced_gap_s, only_attack_ids=subset

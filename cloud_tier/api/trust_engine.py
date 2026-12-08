@@ -1,0 +1,275 @@
+"""Stage 6: Long-term Trust Score, 5-state machine, admin release, and TIP sequence_id guard."""
+import hashlib
+import hmac
+import json
+import os
+import threading
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+STATES = ("Normal", "Observed", "Suspicious", "Contained", "Critical")
+RECOVERY_INTERVAL_S = 6.0 * 3600.0  # +1 trust per 6 hours of clean behaviour
+DEFAULT_FLAG_TTL_S = 1800.0
+
+LAB_DEVICES = [
+    {"id": "temp-sensor-01", "name": "Temp Sensor 01", "ip": "172.28.10.11", "topic": "devices/temp-sensor-01/telemetry"},
+    {"id": "humidity-sensor-02", "name": "Humidity Sensor 02", "ip": "172.28.10.12", "topic": "devices/humidity-sensor-02/telemetry"},
+    {"id": "camera-01", "name": "Camera 01", "ip": "172.28.10.13", "topic": "devices/camera-01/motion"},
+    {"id": "smart-switch-01", "name": "Smart Switch 01", "ip": "172.28.10.14", "topic": "devices/smart-switch-01/state"},
+    {"id": "door-sensor-01", "name": "Door Sensor 01", "ip": "172.28.10.15", "topic": "devices/door-sensor-01/events"},
+    {"id": "smart-plug-01", "name": "Smart Plug 01", "ip": "172.28.10.16", "topic": "devices/smart-plug-01/telemetry"},
+]
+
+FORBIDDEN_RAW_KEYS = {"payload", "message", "payload_printable", "raw_payload"}
+
+
+def contains_raw_payload(obj: Any) -> bool:
+    """FR9 check: ensure no raw MQTT payload text keys exist anywhere in cloud-bound dicts."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if str(k).lower() in FORBIDDEN_RAW_KEYS:
+                return True
+            if contains_raw_payload(v):
+                return True
+    elif isinstance(obj, list):
+        return any(contains_raw_payload(item) for item in obj)
+    return False
+
+
+class TrustStateManager:
+    """Manages per-device Trust Score (0-100), flag TTLs, 5-state machine, and admin release."""
+
+    def __init__(self, devices: Optional[List[Dict[str, str]]] = None, now_ts: Optional[float] = None) -> None:
+        self._lock = threading.Lock()
+        self.devices = list(devices or LAB_DEVICES)
+        t0 = float(now_ts if now_ts is not None else time.time())
+        self.records: Dict[str, Dict[str, Any]] = {}
+        for d in self.devices:
+            self.records[d["id"]] = {
+                **d,
+                "state": "Normal",
+                "trust_score": 100,
+                "active_flags": [],
+                "recent_events": [],
+                "metrics": {"packet_rate": 0.0, "anomaly_score": 0.0, "last_seen": int(t0)},
+                "last_clean_ts": t0,
+                "admin_locked": False,
+            }
+        self.ip_to_id = {d["ip"]: d["id"] for d in self.devices}
+        self.campaigns: List[Dict[str, Any]] = []
+        self.alerts: List[Dict[str, Any]] = []
+        self._alert_seq = 0
+
+    def _compute_state(self, rec: Dict[str, Any]) -> str:
+        if rec["admin_locked"] and rec["state"] in ("Contained", "Critical"):
+            return rec["state"]
+        ts = rec["trust_score"]
+        flags = rec["active_flags"]
+        if ts < 20 or any(f["deduction"] >= 20 for f in flags):
+            rec["admin_locked"] = True
+            return "Critical"
+        if ts < 45:
+            rec["admin_locked"] = True
+            return "Contained"
+        if ts < 70 or any(f["deduction"] >= 10 for f in flags):
+            return "Suspicious"
+        if ts < 85 or len(flags) > 0:
+            return "Observed"
+        return "Normal"
+
+    def tick(self, now_ts: Optional[float] = None) -> None:
+        now = float(now_ts if now_ts is not None else time.time())
+        with self._lock:
+            for rec in self.records.values():
+                rec["active_flags"] = [f for f in rec["active_flags"] if f["expires_at"] > now]
+                if not rec["active_flags"]:
+                    elapsed = max(0.0, now - rec["last_clean_ts"])
+                    steps = int(elapsed // RECOVERY_INTERVAL_S)
+                    if steps > 0:
+                        if rec["trust_score"] < 100:
+                            rec["trust_score"] = min(100, rec["trust_score"] + steps)
+                        rec["last_clean_ts"] += steps * RECOVERY_INTERVAL_S
+                else:
+                    rec["last_clean_ts"] = now
+                rec["state"] = self._compute_state(rec)
+
+    def apply_deduction(
+        self,
+        device_id: str,
+        deduction: int,
+        reason: str,
+        ttl_s: float = DEFAULT_FLAG_TTL_S,
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        now = float(now_ts if now_ts is not None else time.time())
+        with self._lock:
+            rec = self.records[device_id]
+            rec["trust_score"] = max(0, min(100, rec["trust_score"] - int(deduction)))
+            rec["active_flags"].append({
+                "reason": reason,
+                "deduction": int(deduction),
+                "created_at": now,
+                "expires_at": now + float(ttl_s),
+            })
+            rec["last_clean_ts"] = now
+            rec["state"] = self._compute_state(rec)
+            return dict(rec)
+
+    def ingest_fused_event(self, evt: Dict[str, Any], now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        if contains_raw_payload(evt):
+            raise ValueError("FR9 violation: raw MQTT payload text is forbidden in cloud payloads")
+        now = float(now_ts if now_ts is not None else time.time())
+        dev_id = evt.get("device_id") or self.ip_to_id.get(str(evt.get("src_ip", "")))
+        if dev_id not in self.records:
+            return None
+
+        planes = list(evt.get("planes_triggered", []))
+        with self._lock:
+            rec = self.records[dev_id]
+            rec["metrics"]["last_seen"] = int(now)
+            if "packet_rate" in evt:
+                rec["metrics"]["packet_rate"] = round(float(evt["packet_rate"]), 3)
+            if "anomaly_score" in evt:
+                rec["metrics"]["anomaly_score"] = round(float(evt["anomaly_score"]), 3)
+
+            if not planes:
+                return dict(rec)
+
+            # Determine deduction per Stage 6 rules
+            if any(p in planes for p in ("canary", "identity")):
+                ded = 20
+            elif evt.get("posture_cve"):
+                ded = 15
+            elif len(planes) >= 2 or any(p in planes for p in ("ml_behavioral", "contract", "unregistered_client")):
+                ded = 10
+            else:
+                ded = 5
+
+            rec["trust_score"] = max(0, rec["trust_score"] - ded)
+            rec["active_flags"].append({
+                "reason": evt.get("classification", "+".join(planes)),
+                "planes": planes,
+                "deduction": ded,
+                "created_at": now,
+                "expires_at": now + float(evt.get("ttl_s", DEFAULT_FLAG_TTL_S)),
+            })
+            rec["last_clean_ts"] = now
+            rec["state"] = self._compute_state(rec)
+
+            ev_summary = {
+                "classification": evt.get("classification"),
+                "planes": planes,
+                "confidence": evt.get("confidence", 0.0),
+                "severity": evt.get("severity", "LOW"),
+                "timestamp": int(now),
+            }
+            rec["recent_events"] = ([ev_summary] + rec["recent_events"])[:10]
+
+            self._alert_seq += 1
+            self.alerts.append({
+                "id": self._alert_seq,
+                "device_id": dev_id,
+                "device_name": rec["name"],
+                "severity": evt.get("severity", "MEDIUM"),
+                "state": rec["state"],
+                "message": f"{evt.get('classification')} ({','.join(planes)})",
+                "timestamp": int(now),
+            })
+            if len(self.alerts) > 50:
+                self.alerts.pop(0)
+            return dict(rec)
+
+    def ingest_campaign_event(self, camp: Dict[str, Any], now_ts: Optional[float] = None) -> None:
+        if contains_raw_payload(camp):
+            raise ValueError("FR9 violation: raw MQTT payload text is forbidden in campaign payloads")
+        now = float(now_ts if now_ts is not None else time.time())
+        if camp.get("classification") != "CAMPAIGN_COORDINATED":
+            return
+        with self._lock:
+            self.campaigns = ([{**camp, "ingested_at": int(now)}] + self.campaigns)[:20]
+            for dev_id in camp.get("affected_devices", []):
+                if dev_id in self.records:
+                    rec = self.records[dev_id]
+                    rec["trust_score"] = max(0, rec["trust_score"] - 20)
+                    rec["active_flags"].append({
+                        "reason": "CAMPAIGN_COORDINATED",
+                        "deduction": 20,
+                        "created_at": now,
+                        "expires_at": now + DEFAULT_FLAG_TTL_S,
+                    })
+                    rec["last_clean_ts"] = now
+                    rec["state"] = self._compute_state(rec)
+
+    def admin_release(
+        self,
+        device_id: str,
+        token: Optional[str],
+        new_state: str = "Normal",
+        now_ts: Optional[float] = None,
+    ) -> Tuple[bool, str]:
+        expected = os.environ.get("MQPILOT_ADMIN_TOKEN", "")
+        if not expected or not token or not hmac.compare_digest(str(token), expected):
+            return False, "Unauthorized: invalid or missing admin token"
+        if device_id not in self.records:
+            return False, f"Unknown device {device_id}"
+        if new_state not in STATES:
+            return False, f"Invalid state {new_state}"
+        now = float(now_ts if now_ts is not None else time.time())
+        with self._lock:
+            rec = self.records[device_id]
+            rec["admin_locked"] = new_state in ("Contained", "Critical")
+            rec["state"] = new_state
+            if new_state == "Normal":
+                rec["active_flags"] = []
+                rec["trust_score"] = max(rec["trust_score"], 85)
+            rec["last_clean_ts"] = now
+            return True, f"Released {device_id} -> {new_state}"
+
+    def snapshot_devices(self, now_ts: Optional[float] = None) -> List[Dict[str, Any]]:
+        self.tick(now_ts)
+        with self._lock:
+            return [
+                {
+                    "id": r["id"],
+                    "name": r["name"],
+                    "ip": r["ip"],
+                    "topic": r["topic"],
+                    "state": r["state"],
+                    "trust_score": r["trust_score"],
+                    "metrics": dict(r["metrics"]),
+                    "active_flags": list(r["active_flags"]),
+                    "recent_events": list(r["recent_events"]),
+                }
+                for r in self.records.values()
+            ]
+
+
+class TIPGuard:
+    """Monotonic sequence_id guard + HMAC-SHA256 verifier for Threat Intel Packages."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.last_sequence_id: int = 0
+        self.accepted_packages: List[Dict[str, Any]] = []
+
+    @staticmethod
+    def sign_package(pkg: Dict[str, Any], secret: str) -> str:
+        body = {k: v for k, v in pkg.items() if k != "hmac"}
+        msg = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+    def verify_and_accept(self, pkg: Dict[str, Any]) -> Tuple[bool, str]:
+        secret = os.environ.get("MQPILOT_TIP_SECRET", "")
+        if not secret:
+            return False, "TIP secret not configured"
+        sig = str(pkg.get("hmac", ""))
+        expected = self.sign_package(pkg, secret)
+        if not sig or not hmac.compare_digest(sig, expected):
+            return False, "Invalid TIP HMAC signature"
+        seq = int(pkg.get("sequence_id", 0))
+        with self._lock:
+            if seq <= self.last_sequence_id:
+                return False, f"Rejected replayed/out-of-order sequence_id={seq} <= {self.last_sequence_id}"
+            self.last_sequence_id = seq
+            self.accepted_packages.append({"sequence_id": seq, "package_id": pkg.get("package_id"), "ts": int(time.time())})
+            return True, f"Accepted TIP sequence_id={seq}"

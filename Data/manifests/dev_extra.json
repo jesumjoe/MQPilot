@@ -1,0 +1,24 @@
+{
+  "manifest_name": "stage4b2a_dev_extra",
+  "description": "Stage 4B-2A extra dev_attack factorial runs (2 seeds x 31 ML-relevant instances @ scale 10, gap=1500s; ~2.70h wall <= 3.5h).",
+  "runs": [
+    {
+      "run_id": "dev_extra_fact_s7101",
+      "role": "dev_attack",
+      "seed": 7101,
+      "time_scale": 10.0,
+      "sim_duration_s": 48478.0,
+      "scenario_set": "spaced_attack_factorial",
+      "spaced_gap_s": 1500.0
+    },
+    {
+      "run_id": "dev_extra_fact_s7102",
+      "role": "dev_attack",
+      "seed": 7102,
+      "time_scale": 10.0,
+      "sim_duration_s": 48478.0,
+      "scenario_set": "spaced_attack_factorial",
+      "spaced_gap_s": 1500.0
+    }
+  ]
+}

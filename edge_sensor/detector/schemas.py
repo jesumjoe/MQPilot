@@ -87,3 +87,42 @@ class SecurityEvent:
 
     def to_dict(self):
         return asdict(self)
+
+
+@dataclass
+class FusedDeviceEvent:
+    """Stage 5 device- & time-window-matched multi-plane security event."""
+
+    device_key: str
+    device_id: str
+    src_ip: str
+    window_start: float
+    window_end: float
+    planes_triggered: List[str]
+    confidence: float
+    severity: str
+    classification: str
+    evidence: List[Dict[str, object]]
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class CampaignEvent:
+    """Stage 5 fleet-level coordinated campaign or suppressed benign-sync event."""
+
+    campaign_id: str
+    window_start: float
+    window_end: float
+    affected_devices: List[str]
+    fleet_publish_rate: float
+    fleet_connect_rate: float
+    elevated_device_count: int
+    confidence: float
+    severity: str
+    classification: str  # CAMPAIGN_COORDINATED | BENIGN_SYNC_SUPPRESSED
+    evidence: List[Dict[str, object]]
+
+    def to_dict(self) -> dict:
+        return asdict(self)

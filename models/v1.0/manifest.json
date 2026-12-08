@@ -1,0 +1,76 @@
+{
+  "model_version": "1.0",
+  "primary_model": "M2_robust_z",
+  "schema_version": "1.0",
+  "feature_order": [
+    "mqtt_event_count",
+    "mqtt_payload_bytes",
+    "mqtt_events_per_second",
+    "mqtt_payload_bytes_per_second",
+    "publish_count",
+    "subscribe_count",
+    "connect_count",
+    "disconnect_count",
+    "unique_topics",
+    "average_payload_size",
+    "maximum_payload_size",
+    "minimum_payload_size",
+    "mean_inter_arrival_time",
+    "std_inter_arrival_time",
+    "connection_rate",
+    "qos0_ratio",
+    "qos1_ratio",
+    "qos2_ratio",
+    "retain_count"
+  ],
+  "pinned_versions": {
+    "numpy": "2.2.6",
+    "scikit_learn": "1.7.2",
+    "joblib": "1.6.0"
+  },
+  "git_commit": "81f3f7e",
+  "devices": {
+    "temp-sensor-01": {
+      "artifact": "temp-sensor-01.joblib",
+      "artifact_sha256": "497f79e2e253f8f9ce154c94bb3c44c42c03e944d651320ac947e24ecf0a86d8",
+      "window_s": 120,
+      "m2_threshold": -9000.0,
+      "baseline_ready_hours": 24.0
+    },
+    "humidity-sensor-02": {
+      "artifact": "humidity-sensor-02.joblib",
+      "artifact_sha256": "e656d1a13d943b9e9f96142ecd9d5cfa994a5e2023aad30ce27e39354cc8997c",
+      "window_s": 300,
+      "m2_threshold": -8000.0,
+      "baseline_ready_hours": 16.0
+    },
+    "camera-01": {
+      "artifact": "camera-01.joblib",
+      "artifact_sha256": "67ec31e0ac0eefe0da407567e6f28d0210593f702c9b9fa68ff93c9a735a3859",
+      "window_s": 60,
+      "m2_threshold": -1000.0,
+      "baseline_ready_hours": 24.0
+    },
+    "smart-switch-01": {
+      "artifact": "smart-switch-01.joblib",
+      "artifact_sha256": "826783c0addf5ccf9a1b27f14f84c793df48c98a91ea1d95507206ef9dd82e95",
+      "window_s": 300,
+      "m2_threshold": -9000.0,
+      "baseline_ready_hours": 24.0
+    },
+    "door-sensor-01": {
+      "artifact": "door-sensor-01.joblib",
+      "artifact_sha256": "05327ae6e43f0262e3abfcc97c23449359fb2ba1008ccece5c1244fb693112ba",
+      "window_s": 300,
+      "m2_threshold": -2000.0,
+      "baseline_ready_hours": 24.0
+    },
+    "smart-plug-01": {
+      "artifact": "smart-plug-01.joblib",
+      "artifact_sha256": "ca0da173ff5244d545d9aebe4cd3cd6c3936d264f3188facead5ed05dbd0c5e3",
+      "window_s": 300,
+      "m2_threshold": -3041.666666666668,
+      "baseline_ready_hours": 16.0
+    }
+  }
+}

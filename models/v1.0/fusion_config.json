@@ -1,0 +1,5 @@
+{
+  "campaign_min_devices": 3,
+  "campaign_score_threshold": -2.5,
+  "fleet_window_s": 300.0
+}

@@ -733,6 +733,89 @@ def generate_spaced_scenario(
     return out_cfg, round(cursor, 2)
 
 
+FACTORIAL_ML_DEVICE_ATTACK_IDS = [
+    "atk-01-publish-flood",
+    "atk-05-slow-rate-drift",
+    "atk-06-cross-profile-mimicry",
+    "atk-07-hidden-in-volume",
+    "atk-10-qos-retain-abuse",
+    "atk-11-threshold-hugging",
+]
+
+
+def _assign_spaced_target(
+    atk: Dict[str, Any],
+    target: str,
+    devices_map: Dict[str, Any],
+) -> None:
+    atype = atk["attack_type"]
+    atk["device"] = target
+    params = atk.setdefault("parameters", {})
+    if "topic" in params and atype != "cross_profile_mimicry":
+        params["topic"] = devices_map.get(target, {}).get("topic", f"devices/{target}/telemetry")
+    if atype == "cross_topic_lateral_movement":
+        cmd_target = "smart-switch-01" if target != "smart-switch-01" else "smart-plug-01"
+        params["command_target_device"] = cmd_target
+        params["command_topic"] = f"devices/{cmd_target}/cmd"
+        params["command_payload"] = f'{{"cmd":"FORCE_OFF","src":"{target}"}}'
+    elif atype == "qos_retain_abuse":
+        params["topics"] = [f"devices/{target}/override", "devices/broadcast/state_poison"]
+
+
+def generate_factorial_scenario(
+    scenario_cfg: Dict[str, Any],
+    profiles_cfg: Dict[str, Any],
+    seed: int,
+    gap_s: float = 1500.0,
+    only_attack_ids: Optional[List[str]] = None,
+) -> Tuple[Dict[str, Any], float]:
+    """Build spaced_attack_factorial: every eligible (ML attack, registered device) pair once + 1 botnet."""
+    rng = derive_rng(seed, "spaced_attack_factorial")
+    devices_map = profiles_cfg.get("devices", {})
+    by_id = {a["attack_id"]: a for a in scenario_cfg.get("attacks", [])}
+    instances: List[Dict[str, Any]] = []
+
+    for aid in FACTORIAL_ML_DEVICE_ATTACK_IDS:
+        if only_attack_ids and aid not in only_attack_ids:
+            continue
+        if aid not in by_id:
+            continue
+        base = by_id[aid]
+        elig = SPACED_ELIGIBILITY.get(base["attack_type"], ALL_SIM_DEVICES)
+        for target in elig:
+            if target == "attacker_kali":
+                continue
+            inst = json.loads(json.dumps(base))
+            _assign_spaced_target(inst, target, devices_map)
+            instances.append(inst)
+
+    bot_id = "atk-12-coordinated-botnet"
+    if (not only_attack_ids or bot_id in only_attack_ids) and bot_id in by_id:
+        bot = json.loads(json.dumps(by_id[bot_id]))
+        elig = SPACED_ELIGIBILITY.get(bot["attack_type"], ALL_SIM_DEVICES)
+        bot["devices"] = sorted(rng.sample(elig, k=min(4, len(elig))))
+        instances.append(bot)
+
+    rng.shuffle(instances)
+    cursor = float(gap_s)
+    for inst in instances:
+        dur = max(1.0, float(inst["end"]) - float(inst["start"]))
+        inst["start"] = round(cursor, 2)
+        inst["end"] = round(cursor + dur, 2)
+        cursor = inst["end"] + float(gap_s)
+
+    out_cfg = {
+        "version": scenario_cfg.get("version", "1.0"),
+        "scenario_name": "spaced_attack_factorial",
+        "seed": seed,
+        "gap_s": gap_s,
+        "total_sim_duration_s": round(cursor, 2),
+        "attacks": instances,
+        "benign_scenarios": [],
+    }
+    return out_cfg, round(cursor, 2)
+
+
 def prepare_attacks_for_device(
     scenario_cfg: Optional[Dict[str, Any]],
     device_id: str,

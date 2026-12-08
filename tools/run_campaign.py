@@ -257,12 +257,13 @@ def _execute_single_attempt(run_spec: Dict[str, Any], attempt: int) -> Tuple[boo
     spaced_cfg: Dict[str, Any] = {}
     if scen_set == "full_attack_catalog":
         scen_args = ["--scenario", "/traffic_gen/simulator/config/scenarios.json"]
-    elif scen_set == "spaced_attack_catalog":
-        spaced_gap_s = float(run_spec.get("spaced_gap_s", 600.0))
+    elif scen_set in ("spaced_attack_catalog", "spaced_attack_factorial"):
+        spaced_gap_s = float(run_spec.get("spaced_gap_s", 1500.0 if scen_set == "spaced_attack_factorial" else 600.0))
         spaced_ids_raw = run_spec.get("spaced_attack_ids")
+        sched_flag = "--factorial-schedule" if scen_set == "spaced_attack_factorial" else "--spaced-schedule"
         scen_args = [
             "--scenario", "/traffic_gen/simulator/config/scenarios.json",
-            "--spaced-schedule",
+            sched_flag,
             "--spaced-gap-s", str(spaced_gap_s),
         ]
         only_ids = None
@@ -272,12 +273,13 @@ def _execute_single_attempt(run_spec: Dict[str, Any], attempt: int) -> Tuple[boo
         tg_root = os.path.join(REPO_ROOT, "traffic_gen")
         if tg_root not in sys.path:
             sys.path.insert(0, tg_root)
-        from simulator.planner import generate_spaced_scenario
+        from simulator.planner import generate_factorial_scenario, generate_spaced_scenario
         with open(os.path.join(tg_root, "simulator", "config", "scenarios.json"), "r", encoding="utf-8") as sf:
             s_cfg = json.load(sf)
         with open(os.path.join(tg_root, "simulator", "config", "profiles.json"), "r", encoding="utf-8") as pf:
             p_cfg = json.load(pf)
-        spaced_cfg, _ = generate_spaced_scenario(s_cfg, p_cfg, seed=seed, gap_s=spaced_gap_s, only_attack_ids=only_ids)
+        gen_fn = generate_factorial_scenario if scen_set == "spaced_attack_factorial" else generate_spaced_scenario
+        spaced_cfg, _ = gen_fn(s_cfg, p_cfg, seed=seed, gap_s=spaced_gap_s, only_attack_ids=only_ids)
         with open(os.path.join(run_dir, "spaced_schedule.json"), "w", encoding="utf-8") as ssf:
             json.dump(spaced_cfg, ssf, indent=2)
     elif scen_set == "normal-sync":

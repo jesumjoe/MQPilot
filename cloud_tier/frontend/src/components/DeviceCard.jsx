@@ -1,4 +1,4 @@
-﻿const STATE_COLOR = {
+const STATE_COLOR = {
   Normal:     "#10b981",
   Observed:   "#06b6d4",
   Suspicious: "#f59e0b",
@@ -67,7 +67,7 @@ function TrustGauge({ score, color }) {
 
 /* ── DeviceCard ────────────────────────────────────────────────────────────── */
 export default function DeviceCard({ device }) {
-  const { name, ip, topic, state, trust_score, metrics, packetHistory } = device;
+  const { name, ip, topic, state, trust_score, metrics, packetHistory, active_flags = [], recent_events = [] } = device;
   const color   = STATE_COLOR[state] || "#10b981";
   const emoji   = TOPIC_EMOJI[topic] || "📡";
   const isAlert = ALERT_STATES.has(state);
@@ -113,9 +113,19 @@ export default function DeviceCard({ device }) {
       {/* Sparkline */}
       <Sparkline data={packetHistory} color={color} />
 
-      {/* Topic + last seen */}
+      {/* Topic + flags + last seen */}
       <div className="device-card__topic">
         {topic} &nbsp;·&nbsp; {lastSeenSec < 2 ? "just now" : `${lastSeenSec}s ago`}
+        {active_flags.length > 0 && (
+          <div style={{ marginTop: 4, fontSize: "0.75rem", color: "#f59e0b" }}>
+            Flags ({active_flags.length}): {active_flags.map((f) => f.reason).join(", ")}
+          </div>
+        )}
+        {recent_events.length > 0 && (
+          <div style={{ marginTop: 2, fontSize: "0.72rem", opacity: 0.8 }}>
+            Last: {recent_events[0].classification}
+          </div>
+        )}
       </div>
     </div>
   );
