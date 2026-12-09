@@ -1,0 +1,23 @@
+{
+  "version": "1.0",
+  "levels": {
+    "0": "L0_OBSERVE",
+    "1": "L1_RATE_CAP",
+    "2": "L2_CONTRACT_RESTRICT",
+    "3": "L3_SAFE_MODE",
+    "4": "L4_ISOLATE"
+  },
+  "classes": {
+    "C1": {"label": "critical", "max_auto_level": 2, "description": "Safety-critical; L3/L4 require authenticated admin approval"},
+    "C2": {"label": "important", "max_auto_level": 3, "description": "Important; L4 requires authenticated admin approval"},
+    "C3": {"label": "non_critical", "max_auto_level": 4, "description": "Non-critical; full automatic L0-L4 allowed"}
+  },
+  "devices": {
+    "door-sensor-01": {"criticality_class": "C1", "max_auto_level": 2},
+    "camera-01": {"criticality_class": "C2", "max_auto_level": 3},
+    "smart-switch-01": {"criticality_class": "C2", "max_auto_level": 3},
+    "temp-sensor-01": {"criticality_class": "C3", "max_auto_level": 4},
+    "humidity-sensor-02": {"criticality_class": "C3", "max_auto_level": 4},
+    "smart-plug-01": {"criticality_class": "C3", "max_auto_level": 4}
+  }
+}

@@ -67,7 +67,7 @@ function TrustGauge({ score, color }) {
 
 /* ── DeviceCard ────────────────────────────────────────────────────────────── */
 export default function DeviceCard({ device }) {
-  const { name, ip, topic, state, trust_score, metrics, packetHistory, active_flags = [], recent_events = [] } = device;
+  const { name, ip, topic, state, trust_score, metrics, packetHistory, active_flags = [], recent_events = [], criticality_class = "C1", containment_level = "L0_OBSERVE", cap_applied = false } = device;
   const color   = STATE_COLOR[state] || "#10b981";
   const emoji   = TOPIC_EMOJI[topic] || "📡";
   const isAlert = ALERT_STATES.has(state);
@@ -90,10 +90,10 @@ export default function DeviceCard({ device }) {
         <TrustGauge score={trust_score} color={color} />
       </div>
 
-      {/* State badge */}
+      {/* State badge + Containment */}
       <div className="state-badge">
         <div className={`state-badge__dot ${isAlert ? "state-badge__dot--pulse" : ""}`} />
-        {state}
+        {state} &nbsp;·&nbsp; {criticality_class} &nbsp;·&nbsp; {containment_level}{cap_applied ? " [CAP]" : ""}
       </div>
 
       {/* Metrics */}

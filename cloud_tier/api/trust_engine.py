@@ -12,12 +12,12 @@ RECOVERY_INTERVAL_S = 6.0 * 3600.0  # +1 trust per 6 hours of clean behaviour
 DEFAULT_FLAG_TTL_S = 1800.0
 
 LAB_DEVICES = [
-    {"id": "temp-sensor-01", "name": "Temp Sensor 01", "ip": "172.28.10.11", "topic": "devices/temp-sensor-01/telemetry"},
-    {"id": "humidity-sensor-02", "name": "Humidity Sensor 02", "ip": "172.28.10.12", "topic": "devices/humidity-sensor-02/telemetry"},
-    {"id": "camera-01", "name": "Camera 01", "ip": "172.28.10.13", "topic": "devices/camera-01/motion"},
-    {"id": "smart-switch-01", "name": "Smart Switch 01", "ip": "172.28.10.14", "topic": "devices/smart-switch-01/state"},
-    {"id": "door-sensor-01", "name": "Door Sensor 01", "ip": "172.28.10.15", "topic": "devices/door-sensor-01/events"},
-    {"id": "smart-plug-01", "name": "Smart Plug 01", "ip": "172.28.10.16", "topic": "devices/smart-plug-01/telemetry"},
+    {"id": "temp-sensor-01", "name": "Temp Sensor 01", "ip": "172.28.10.11", "topic": "devices/temp-sensor-01/telemetry", "criticality_class": "C3", "max_auto_level": 4},
+    {"id": "humidity-sensor-02", "name": "Humidity Sensor 02", "ip": "172.28.10.12", "topic": "devices/humidity-sensor-02/telemetry", "criticality_class": "C3", "max_auto_level": 4},
+    {"id": "camera-01", "name": "Camera 01", "ip": "172.28.10.13", "topic": "devices/camera-01/motion", "criticality_class": "C2", "max_auto_level": 3},
+    {"id": "smart-switch-01", "name": "Smart Switch 01", "ip": "172.28.10.14", "topic": "devices/smart-switch-01/state", "criticality_class": "C2", "max_auto_level": 3},
+    {"id": "door-sensor-01", "name": "Door Sensor 01", "ip": "172.28.10.15", "topic": "devices/door-sensor-01/events", "criticality_class": "C1", "max_auto_level": 2},
+    {"id": "smart-plug-01", "name": "Smart Plug 01", "ip": "172.28.10.16", "topic": "devices/smart-plug-01/telemetry", "criticality_class": "C3", "max_auto_level": 4},
 ]
 
 FORBIDDEN_RAW_KEYS = {"payload", "message", "payload_printable", "raw_payload"}
@@ -52,11 +52,14 @@ class TrustStateManager:
                 "active_flags": [],
                 "recent_events": [],
                 "metrics": {"packet_rate": 0.0, "anomaly_score": 0.0, "last_seen": int(t0)},
+                "containment_level": "L0_OBSERVE",
+                "cap_applied": False,
                 "last_clean_ts": t0,
                 "admin_locked": False,
             }
         self.ip_to_id = {d["ip"]: d["id"] for d in self.devices}
         self.campaigns: List[Dict[str, Any]] = []
+        self.containment_audit: List[Dict[str, Any]] = []
         self.alerts: List[Dict[str, Any]] = []
         self._alert_seq = 0
 
@@ -239,9 +242,46 @@ class TrustStateManager:
                     "metrics": dict(r["metrics"]),
                     "active_flags": list(r["active_flags"]),
                     "recent_events": list(r["recent_events"]),
+                    "criticality_class": r.get("criticality_class", "C1"),
+                    "max_auto_level": r.get("max_auto_level", 2),
+                    "containment_level": r.get("containment_level", "L0_OBSERVE"),
+                    "cap_applied": bool(r.get("cap_applied", False)),
                 }
                 for r in self.records.values()
             ]
+
+    def ingest_containment_audit(self, entry: Dict[str, Any]) -> None:
+        if contains_raw_payload(entry):
+            raise ValueError("FR9 violation in containment audit")
+        dev_id = entry.get("device_id")
+        with self._lock:
+            self.containment_audit = ([entry] + self.containment_audit)[:50]
+            if dev_id in self.records:
+                self.records[dev_id]["containment_level"] = entry.get("new_level", "L0_OBSERVE")
+                self.records[dev_id]["cap_applied"] = bool(entry.get("cap_applied", False))
+
+    def admin_containment_override(self, device_id: str, token: Optional[str], target_level: int) -> Tuple[bool, str]:
+        expected = os.environ.get("MQPILOT_ADMIN_TOKEN", "")
+        if not expected or not token or not hmac.compare_digest(str(token), expected):
+            return False, "Unauthorized: invalid or missing admin token"
+        if device_id not in self.records:
+            return False, f"Unknown device {device_id}"
+        if target_level < 0 or target_level > 4:
+            return False, f"Invalid level {target_level}"
+        names = ["L0_OBSERVE", "L1_RATE_CAP", "L2_CONTRACT_RESTRICT", "L3_SAFE_MODE", "L4_ISOLATE"]
+        with self._lock:
+            old_lvl = self.records[device_id]["containment_level"]
+            self.records[device_id]["containment_level"] = names[target_level]
+            self.records[device_id]["cap_applied"] = False
+            self.containment_audit = ([{
+                "timestamp": int(time.time()),
+                "device_id": device_id,
+                "old_level": old_lvl,
+                "new_level": names[target_level],
+                "cap_applied": False,
+                "admin_override": True,
+            }] + self.containment_audit)[:50]
+            return True, f"Containment {device_id}: {old_lvl} -> {names[target_level]}"
 
 
 class TIPGuard:

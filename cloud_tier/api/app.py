@@ -74,5 +74,29 @@ def api_tip_ingest():
     return jsonify({"ok": ok, "message": msg}), (200 if ok else 400)
 
 
+@app.route("/api/containment/audit")
+def api_containment_audit():
+    return jsonify(trust_mgr.containment_audit)
+
+
+@app.route("/api/ingest/containment", methods=["POST"])
+def api_ingest_containment():
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        trust_mgr.ingest_containment_audit(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"status": "ok"})
+
+
+@app.route("/api/devices/<device_id>/containment", methods=["POST"])
+def api_device_containment(device_id: str):
+    data = request.get_json(force=True, silent=True) or {}
+    token = request.headers.get("X-Admin-Token") or data.get("token")
+    target_level = int(data.get("target_level", 0))
+    ok, msg = trust_mgr.admin_containment_override(device_id, token, target_level)
+    return jsonify({"ok": ok, "message": msg}), (200 if ok else 403)
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=False)

@@ -30,7 +30,12 @@ else
     echo "[edge] Suricata started in NFQUEUE IPS mode on queue $QUEUE (pidfile $PIDFILE)"
 fi
 
-# --- 3. Existing Python detector (left as-is; Stage 1 does not change it) ---
+# --- 3. Passive MQTT tap & Live Python detector -----------------------------
+if [ -f /edge_sensor/tools/mqtt_tap.py ]; then
+    python3 /edge_sensor/tools/mqtt_tap.py --subnet-prefix 172.28.10. --out "$LOG_DIR/mqtt_tap.jsonl" --log "$LOG_DIR/mqtt_tap.log" --pidfile /tmp/mqtt_tap.pid &
+    echo "[edge] mqtt_tap.py started."
+fi
+
 if [ -f /edge_sensor/detector/main.py ]; then
     cd /edge_sensor && python3 -m detector.main &
     echo "[edge] Python detector started."

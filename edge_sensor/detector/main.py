@@ -181,7 +181,7 @@ def run_pipeline() -> None:
         time.sleep(1.0)
     with open(TAP_JSONL_PATH, "r", encoding="utf-8") as tf:
         tf.seek(0, 2)
-        ef = open(EVE_JSONL_PATH, "r", encoding="utf-8") if os.path.exists(EVE_JSON_PATH) else None
+        ef = open(EVE_JSON_PATH, "r", encoding="utf-8") if os.path.exists(EVE_JSON_PATH) else None
         if ef:
             ef.seek(0, 2)
         while True:
