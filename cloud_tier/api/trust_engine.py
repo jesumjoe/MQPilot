@@ -251,6 +251,15 @@ class TrustStateManager:
                     "max_auto_level": r.get("max_auto_level", 2),
                     "containment_level": r.get("containment_level", "L0_OBSERVE"),
                     "cap_applied": bool(r.get("cap_applied", False)),
+                    "admin_locked": bool(r.get("admin_locked", False)),
+                    "latest_preview_vector": list(r.get("latest_preview_vector", [])),
+                    "chosen_level": r.get("chosen_level"),
+                    "selection_reason": r.get("selection_reason", ""),
+                    "evidence_tier": r.get("evidence_tier"),
+                    "triggered_planes": list(r.get("triggered_planes", [])),
+                    "evidence_max_level": r.get("evidence_max_level"),
+                    "effective_max_level": r.get("effective_max_level"),
+                    "relax_history": list(r.get("relax_history", [])),
                 }
                 for r in self.records.values()
             ]
@@ -259,11 +268,51 @@ class TrustStateManager:
         if contains_raw_payload(entry):
             raise ValueError("FR9 violation in containment audit")
         dev_id = entry.get("device_id")
+        level_rank = {
+            "L0_OBSERVE": 0,
+            "L1_RATE_CAP": 1,
+            "L2_CONTRACT_RESTRICT": 2,
+            "L3_SAFE_MODE": 3,
+            "L4_ISOLATE": 4,
+        }
         with self._lock:
             self.containment_audit = ([entry] + self.containment_audit)[:50]
             if dev_id in self.records:
-                self.records[dev_id]["containment_level"] = entry.get("new_level", "L0_OBSERVE")
-                self.records[dev_id]["cap_applied"] = bool(entry.get("cap_applied", False))
+                rec = self.records[dev_id]
+                old_lvl = str(entry.get("old_level", rec.get("containment_level", "L0_OBSERVE")))
+                new_lvl = str(entry.get("new_level", "L0_OBSERVE"))
+                rec["containment_level"] = new_lvl
+                rec["cap_applied"] = bool(entry.get("cap_applied", False))
+                if "preview_vector" in entry and isinstance(entry["preview_vector"], list):
+                    rec["latest_preview_vector"] = list(entry["preview_vector"])
+                if "chosen_level" in entry or "new_level" in entry:
+                    rec["chosen_level"] = entry.get("chosen_level") or new_lvl
+                if "selection_reason" in entry:
+                    rec["selection_reason"] = str(entry.get("selection_reason") or "")
+                elif isinstance(entry.get("trigger_evidence"), dict) and entry["trigger_evidence"].get("reason"):
+                    rec["selection_reason"] = str(entry["trigger_evidence"]["reason"])
+                if "evidence_tier" in entry:
+                    rec["evidence_tier"] = entry.get("evidence_tier")
+                if "triggered_planes" in entry and isinstance(entry["triggered_planes"], list):
+                    rec["triggered_planes"] = list(entry["triggered_planes"])
+                if "evidence_max_level" in entry:
+                    rec["evidence_max_level"] = entry.get("evidence_max_level")
+                if "effective_max_level" in entry:
+                    rec["effective_max_level"] = entry.get("effective_max_level")
+
+                old_r = level_rank.get(old_lvl, 0)
+                new_r = level_rank.get(new_lvl, 0)
+                direction = "escalate" if new_r > old_r else ("relax" if new_r < old_r else "hold")
+                step = {
+                    "timestamp": entry.get("timestamp", int(time.time())),
+                    "old_level": old_lvl,
+                    "new_level": new_lvl,
+                    "direction": direction,
+                    "reason": rec.get("selection_reason", ""),
+                    "evidence_tier": entry.get("evidence_tier"),
+                    "entry_hash": str(entry.get("entry_hash", ""))[:12],
+                }
+                rec["relax_history"] = ([step] + list(rec.get("relax_history", [])))[:10]
 
     def admin_containment_override(self, device_id: str, token: Optional[str], target_level: int) -> Tuple[bool, str]:
         expected = os.environ.get("MQPILOT_ADMIN_TOKEN", "")
