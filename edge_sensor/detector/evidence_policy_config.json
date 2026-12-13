@@ -1,0 +1,40 @@
+{
+  "version": "1.0",
+  "open_decision_2_status": "CONFIRMED",
+  "open_decision_2_date": "2026-12-13",
+  "plane_aliases": {
+    "identity_spoof": "identity"
+  },
+  "independent_planes": [
+    "ml_behavioral",
+    "signature",
+    "contract_topic",
+    "canary",
+    "identity",
+    "unregistered_client",
+    "campaign"
+  ],
+  "strong_planes": [
+    "canary",
+    "identity",
+    "campaign"
+  ],
+  "strong_signature_sids": [
+    1001004
+  ],
+  "tiers": {
+    "E1": {
+      "min_planes": 1,
+      "max_level": 1
+    },
+    "E2": {
+      "min_planes": 2,
+      "max_level": 2
+    },
+    "E3": {
+      "min_planes": 2,
+      "requires_strong_or_campaign": true,
+      "max_level": 4
+    }
+  }
+}

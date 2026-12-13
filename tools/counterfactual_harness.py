@@ -114,7 +114,7 @@ def compare_predicted_vs_measured(records: List[Dict[str, Any]]) -> Dict[str, An
     for r in records:
         by_level[f"L{r['level']}"].append(r)
         by_class[str(r.get("criticality_class", "unknown"))].append(r)
-        by_attack[str(r.get("attack_type", "unknown"))].append(r)
+        by_attack[str(r.get("attack_type") or r.get("scenario_id") or "unknown")].append(r)
     return {
         "overall": _err_summary(records),
         "by_level": {k: _err_summary(v) for k, v in sorted(by_level.items())},
@@ -129,7 +129,7 @@ def format_prediction_error_table(records: List[Dict[str, Any]]) -> str:
     for r in records:
         err = abs(float(r["predicted_legit_blocked"]) - float(r["actual_legit_blocked"]))
         lines.append(
-            f"L{r['level']} | {r.get('criticality_class','?')} | {r.get('attack_type','?')} | "
+            f"L{r['level']} | {r.get('criticality_class','?')} | {r.get('attack_type') or r.get('scenario_id') or '?'} | "
             f"{r['predicted_legit_blocked']} | {r['actual_legit_blocked']} | {err:.2f}"
         )
     ov = rep["overall"]
@@ -156,7 +156,8 @@ def _run_single_leg(
     duration_s: float,
     time_scale: float,
     broker_iface: str,
-) -> Tuple[int, int]:
+    return_tap_rows: bool = False,
+) -> Any:
     cname, src_ip, _ = DEV_INFO[device_id]
     tap_in_edge = f"/edge_sensor/logs/cf_tap_{tag}.jsonl"
     tap_host = os.path.join(REPO_ROOT, "edge_sensor", "logs", f"cf_tap_{tag}.jsonl")
@@ -228,7 +229,11 @@ def _run_single_leg(
     for p in (tap_host, gt_host, os.path.join(REPO_ROOT, "edge_sensor", "logs", f"cf_tap_{tag}.log")):
         if os.path.exists(p):
             os.remove(p)
-    return count_delivered_normal_vs_attack(gt_rows, tap_rows, src_ip)
+    counts = count_delivered_normal_vs_attack(gt_rows, tap_rows, src_ip)
+    if return_tap_rows:
+        dev_tap = [r for r in tap_rows if r.get("event_type") == "mqtt" and r.get("src_ip") == src_ip]
+        return counts, dev_tap
+    return counts
 
 
 def run_paired_counterfactual(

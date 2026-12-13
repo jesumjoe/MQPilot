@@ -2,10 +2,18 @@
 from dataclasses import dataclass
 import json
 import os
+import sys
 from typing import Any, Callable, Dict, Optional
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from edge_sensor.detector.evidence_policy import EvidencePolicyEngine
+from edge_sensor.detector.impact_preview import ImpactPreviewEngine
+
 CRIT_CFG_PATH = os.path.join(REPO_ROOT, "edge_sensor", "detector", "criticality_config.json")
+PROFILE_PATH = os.path.join(REPO_ROOT, "models", "v1.0", "device_profile.json")
 
 
 @dataclass
@@ -104,24 +112,55 @@ class P3AdaptiveUncapped(ContainmentPolicy):
 
 
 class P4FullSystem(ContainmentPolicy):
-    """P4: Criticality-capped adaptive system with clean hooks for B3 (preview) & B4 (evidence x criticality)."""
+    """P4: Criticality-capped adaptive system with Step B3 preview selector & Step B4 evidence x criticality."""
 
     policy_id = "P4_full_system"
+
+    def __init__(
+        self,
+        criticality_cfg: Optional[Dict[str, Any]] = None,
+        device_profiles: Optional[Dict[str, Any]] = None,
+        preview_cfg: Optional[Dict[str, Any]] = None,
+        evidence_cfg: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(criticality_cfg)
+        if device_profiles is None:
+            with open(PROFILE_PATH, "r", encoding="utf-8") as pf:
+                device_profiles = json.load(pf)
+        self.preview_engine = ImpactPreviewEngine(device_profiles, preview_cfg=preview_cfg)
+        self.evidence_engine = EvidencePolicyEngine(policy_cfg=evidence_cfg)
 
     def select_level(self, device_id, fused_event, current_level=0, clean_streak=0, preview_selector=None, evidence_tier_cap=None) -> PolicyDecision:
         planes = fused_event.get("planes_triggered", [])
         conf = float(fused_event.get("confidence", 0.0))
         cap = self.get_cap(device_id)
         if planes and conf >= 0.70:
-            ev_cap = int(evidence_tier_cap(fused_event, cap)) if evidence_tier_cap is not None else cap
+            if evidence_tier_cap is not None:
+                ev_cap = int(evidence_tier_cap(fused_event, cap))
+                ev_tier = "CUSTOM"
+            else:
+                ev_dec = self.evidence_engine.evaluate(fused_event, cap)
+                ev_cap = int(ev_dec["effective_max_level"])
+                ev_tier = str(ev_dec["evidence_tier"])
             hard_limit = min(cap, ev_cap)
+            if hard_limit <= 0:
+                return PolicyDecision(self.policy_id, device_id, current_level, False, False, f"p4_evidence_{ev_tier}_no_escalate")
             if preview_selector is not None:
                 proposed = int(preview_selector(device_id, fused_event, hard_limit))
+                cap_limited = proposed > cap
+                reason = f"p4_custom_preview_selector({ev_tier})"
             else:
-                proposed = current_level + 1
+                pdec = self.preview_engine.select_level(
+                    device_id,
+                    hard_limit,
+                    recent_events=fused_event.get("recent_events"),
+                    current_level=current_level,
+                )
+                proposed = int(pdec["chosen_level"])
+                cap_limited = bool(pdec.get("cap_limited", False)) or (proposed > cap)
+                reason = f"p4_preview_guided({ev_tier}):{pdec['selection_reason']}"
             bounded = min(hard_limit, max(0, proposed))
-            cap_enforced = proposed > cap
-            return PolicyDecision(self.policy_id, device_id, bounded, cap_enforced, False, "p4_capped_adaptive")
+            return PolicyDecision(self.policy_id, device_id, bounded, cap_limited, False, reason)
         if current_level > 0 and clean_streak >= 3:
             return PolicyDecision(self.policy_id, device_id, max(0, current_level - 1), False, False, "p4_verify_relax")
         return PolicyDecision(self.policy_id, device_id, min(cap, current_level), False, False, "hold")

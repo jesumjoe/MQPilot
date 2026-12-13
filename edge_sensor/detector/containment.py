@@ -9,6 +9,13 @@ import subprocess
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+try:
+    from edge_sensor.detector.impact_preview import ImpactPreviewEngine
+    from edge_sensor.detector.evidence_policy import EvidencePolicyEngine
+except ImportError:
+    from detector.impact_preview import ImpactPreviewEngine
+    from detector.evidence_policy import EvidencePolicyEngine
+
 GENESIS_HASH = "0" * 64
 
 DYNAMIC_RULES_PATH = os.environ.get("DYNAMIC_RULES_PATH", "/edge_sensor/rules/dynamic.rules")
@@ -128,8 +135,8 @@ class HybridRuleGenerator:
                 ]
             regex = "^(?:" + "|".join(_pcre_escape(t) for t in allowed) + ")$"
             return [
-                f'drop mqtt {src_ip} any -> $MQTT_BROKER $MQTT_PORTS (msg:"MQPILOT L2 {device_id} contract topic violation PUBLISH"; flow:established,to_server; mqtt.publish.topic; pcre:"/{regex}/v"; sid:{sid}; rev:1;)',
-                f'drop mqtt {src_ip} any -> $MQTT_BROKER $MQTT_PORTS (msg:"MQPILOT L2 {device_id} contract topic violation SUBSCRIBE"; flow:established,to_server; mqtt.subscribe.topic; pcre:"/{regex}/v"; sid:{sid + 1}; rev:1;)',
+                f'drop mqtt {src_ip} any -> $MQTT_BROKER $MQTT_PORTS (msg:"MQPILOT L2 {device_id} contract topic violation PUBLISH"; flow:established,to_server; mqtt.publish.topic; pcre:!"/{regex}/"; sid:{sid}; rev:1;)',
+                f'drop mqtt {src_ip} any -> $MQTT_BROKER $MQTT_PORTS (msg:"MQPILOT L2 {device_id} contract topic violation SUBSCRIBE"; flow:established,to_server; mqtt.subscribe.topic; pcre:!"/{regex}/"; sid:{sid + 1}; rev:1;)',
             ]
 
         if level == 3:
@@ -139,7 +146,7 @@ class HybridRuleGenerator:
             if safe_topics:
                 regex = "^(?:" + "|".join(_pcre_escape(t) for t in safe_topics) + ")$"
                 rules.append(
-                    f'drop mqtt {src_ip} any -> $MQTT_BROKER $MQTT_PORTS (msg:"MQPILOT L3 {device_id} safe-mode restrict PUBLISH"; flow:established,to_server; mqtt.publish.topic; pcre:"/{regex}/v"; sid:{sid}; rev:1;)'
+                    f'drop mqtt {src_ip} any -> $MQTT_BROKER $MQTT_PORTS (msg:"MQPILOT L3 {device_id} safe-mode restrict PUBLISH"; flow:established,to_server; mqtt.publish.topic; pcre:!"/{regex}/"; sid:{sid}; rev:1;)'
                 )
             else:
                 rules.append(
@@ -185,8 +192,12 @@ class VerifyAndRelaxController:
         min_reload_interval_s: float = 10.0,
         exec_fn: Optional[Callable[[List[str]], Tuple[int, str]]] = None,
         dry_run: bool = False,
+        preview_cfg: Optional[Dict[str, Any]] = None,
+        evidence_cfg: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.rule_gen = HybridRuleGenerator(device_profiles, criticality_cfg)
+        self.preview_engine = ImpactPreviewEngine(device_profiles, preview_cfg=preview_cfg)
+        self.evidence_engine = EvidencePolicyEngine(policy_cfg=evidence_cfg)
         self.dynamic_rules_path = dynamic_rules_path
         self.reload_script_path = reload_script_path
         self.audit_path = audit_path
@@ -283,6 +294,8 @@ class VerifyAndRelaxController:
         diff: str,
         reload_ms: float,
         now_ts: float,
+        preview_decision: Optional[Dict[str, Any]] = None,
+        evidence_decision: Optional[Dict[str, Any]] = None,
     ) -> None:
         entry: Dict[str, Any] = {
             "timestamp": now_ts,
@@ -297,6 +310,16 @@ class VerifyAndRelaxController:
             "reload_latency_ms": reload_ms,
             "prev_hash": self._last_audit_hash,
         }
+        if preview_decision is not None:
+            entry["preview_vector"] = preview_decision.get("preview_vector", [])
+            entry["chosen_level"] = LEVEL_NAMES[new_level]
+            entry["suppression_threshold_pct"] = preview_decision.get("suppression_threshold_pct")
+            entry["selection_reason"] = preview_decision.get("selection_reason", "")
+        if evidence_decision is not None:
+            entry["evidence_tier"] = evidence_decision.get("evidence_tier")
+            entry["triggered_planes"] = list(evidence_decision.get("triggered_planes", []))
+            entry["evidence_max_level"] = evidence_decision.get("evidence_max_level")
+            entry["effective_max_level"] = evidence_decision.get("effective_max_level")
         canonical = json.dumps(entry, sort_keys=True, separators=(",", ":")).encode("utf-8")
         entry["entry_hash"] = hashlib.sha256(canonical).hexdigest()
         self._last_audit_hash = entry["entry_hash"]
@@ -315,13 +338,15 @@ class VerifyAndRelaxController:
         evidence: Any,
         now_ts: float,
         admin_approved: bool = False,
+        preview_decision: Optional[Dict[str, Any]] = None,
+        evidence_decision: Optional[Dict[str, Any]] = None,
     ) -> int:
         old_level = st.level
         if target_level > st.max_auto_level and not admin_approved:
             st.cap_enforced = True
             target_level = st.max_auto_level
         else:
-            st.cap_enforced = False
+            st.cap_enforced = bool(preview_decision.get("cap_limited", False)) if (preview_decision and not admin_approved) else False
 
         if target_level == old_level:
             return st.level
@@ -339,10 +364,19 @@ class VerifyAndRelaxController:
             st.last_relaxed_ts = now_ts
 
         diff, reload_ms = self._apply_rules_and_reload()
-        self._write_audit(st, old_level, target_level, evidence, diff, reload_ms, now_ts)
+        self._write_audit(
+            st, old_level, target_level, evidence, diff, reload_ms, now_ts,
+            preview_decision=preview_decision,
+            evidence_decision=evidence_decision,
+        )
         return st.level
 
-    def process_fused_event(self, fev: Dict[str, Any], now_ts: Optional[float] = None) -> Optional[DeviceContainmentState]:
+    def process_fused_event(
+        self,
+        fev: Dict[str, Any],
+        now_ts: Optional[float] = None,
+        recent_events: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[DeviceContainmentState]:
         now = float(now_ts if now_ts is not None else time.time())
         dev_id = fev.get("device_id")
         if dev_id not in self.states:
@@ -351,16 +385,40 @@ class VerifyAndRelaxController:
         planes = list(fev.get("planes_triggered", []))
         conf = float(fev.get("confidence", 0.0))
         high_risk = len(planes) > 0 and conf >= 0.70
+        events = recent_events if recent_events is not None else fev.get("recent_events")
 
         if high_risk:
             st.clean_streak = 0
+            ev_dec = self.evidence_engine.evaluate(fev, st.max_auto_level)
+            effective_cap = int(ev_dec["effective_max_level"])
+            if effective_cap <= 0:
+                return st
             if st.level == 0:
                 if (now - st.last_relaxed_ts) >= self.hysteresis_cooldown_s:
-                    self._transition(st, 1, fev.get("evidence", planes), now)
+                    pdec = self.preview_engine.select_level(
+                        dev_id, effective_cap, recent_events=events, current_level=0
+                    )
+                    target = min(effective_cap, int(pdec["chosen_level"]))
+                    self._transition(
+                        st, target, fev.get("evidence", planes), now,
+                        preview_decision=pdec, evidence_decision=ev_dec,
+                    )
             elif (now - st.level_entered_ts) >= self.min_dwell_s:
-                if st.level < st.max_auto_level:
-                    self._transition(st, st.level + 1, fev.get("evidence", planes), now)
-                else:
+                if st.level < effective_cap:
+                    pdec = self.preview_engine.select_level(
+                        dev_id, effective_cap, recent_events=events, current_level=st.level
+                    )
+                    target = min(effective_cap, max(int(pdec["chosen_level"]), st.level + 1))
+                    if target != int(pdec["chosen_level"]):
+                        pdec = dict(pdec)
+                        pdec["selection_reason"] = (
+                            f"post_dwell_escalate_L{st.level}_to_L{target}; {pdec['selection_reason']}"
+                        )
+                    self._transition(
+                        st, target, fev.get("evidence", planes), now,
+                        preview_decision=pdec, evidence_decision=ev_dec,
+                    )
+                elif st.level >= st.max_auto_level:
                     st.cap_enforced = True
         else:
             if st.level > 0:
@@ -381,8 +439,16 @@ class VerifyAndRelaxController:
         for dev_id in camp.get("affected_devices", []):
             if dev_id in self.states:
                 st = self.states[dev_id]
-                target = min(st.max_auto_level, max(st.level + 1, 2))
-                self._transition(st, target, {"campaign_id": camp.get("campaign_id")}, now)
+                ev_dec = self.evidence_engine.evaluate(camp, st.max_auto_level)
+                effective_cap = int(ev_dec["effective_max_level"])
+                pdec = self.preview_engine.select_level(
+                    dev_id, effective_cap, recent_events=camp.get("recent_events_by_device", {}).get(dev_id), current_level=st.level
+                )
+                target = min(effective_cap, max(int(pdec["chosen_level"]), st.level + 1, 2))
+                self._transition(
+                    st, target, {"campaign_id": camp.get("campaign_id")}, now,
+                    preview_decision=pdec, evidence_decision=ev_dec,
+                )
 
     def admin_set_level(self, device_id: str, target_level: int, reason: str = "admin_override", now_ts: Optional[float] = None) -> int:
         if device_id not in self.states:

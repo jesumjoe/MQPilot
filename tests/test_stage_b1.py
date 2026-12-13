@@ -40,8 +40,9 @@ class TestStageB1BaselinesAndMetrics(unittest.TestCase):
         self.assertEqual(d3.target_level, 3)
         self.assertTrue(d3.cap_violation)
 
-        # P4 strictly enforces C1 cap=L2 (0 cap violations), and supports B3/B4 hooks
-        d4 = pols["P4"].select_level("door-sensor-01", ml_only, current_level=2)
+        # P4 strictly enforces C1 cap=L2 (0 cap violations) even on E3 evidence, and supports B3/B4 hooks
+        e3_event = {"planes_triggered": ["ml_behavioral", "canary"], "confidence": 0.95}
+        d4 = pols["P4"].select_level("door-sensor-01", e3_event, current_level=2)
         self.assertEqual(d4.target_level, 2)
         self.assertTrue(d4.cap_enforced)
         self.assertFalse(d4.cap_violation)

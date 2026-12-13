@@ -246,8 +246,8 @@ Regression gate (run after every step): 46 unit tests; live L0 → L1 → L2 →
 
 | # | Decision | Notes |
 |---|---|---|
-| 1 | Suppression threshold X in C1 | Choose on dev data only. |
-| 2 | Evidence tier thresholds in C2 (E1/E2/E3) | Starting policy in Section 5; tune on dev data. |
+| 1 | Suppression threshold X in C1 | **Decided 2026-12-13:** Locked at `suppression_threshold_pct = 80.0` in `edge_sensor/detector/preview_config.json` (dev-only sweep over `{50, 60, 70, 80, 90, 95}` on synthetic seeds `9201–9203`; SHA-256: `d440ab26d69585dc15f5f549d57f3cb94c7df7f38ddda81ffd07fc40c466e7b5`). |
+| 2 | Evidence tier thresholds in C2 (E1/E2/E3) | **Decided 2026-12-13:** Locked at Section 5 starting policy in `edge_sensor/detector/evidence_policy_config.json` (`E1 -> L1`, `E2 -> L2`, `E3 -> L3/L4` bounded by criticality cap; `strong_planes=["canary", "identity", "campaign"]`, `strong_signature_sids=[1001004]`; validated on 5 dev runs + synthetic `normal-sync` s9204; SHA-256: `c4dd6f6aa204724233413400b691c0641a2564a14649e4307b5acb165cba0cc4`). |
 | 3 | Class weights in the collateral score | **Decided 2026-12-13:** Configurable defaults in `tools/eval_config.json`: `C1=5.0`, `C2=2.0`, `C3=1.0`, `downtime_weight_per_s=1.0` (`collateral_score = sum_device(class_weight * (legit_msgs_blocked + downtime_weight_per_s * downtime_s))`, reporting message-loss and unweighted downtime components separately). |
 | 4 | `lease_seconds`, `max_hold_s`, `stepdown_interval_s` | **Decided 2026-12-13:** Configurable defaults in `edge_sensor/detector/lease_config.json`: `lease_seconds=180.0`, `max_hold_s=120.0`, `stepdown_interval_s=60.0` (grounded in ~4.19 s reload latency and 60–300 s verify cycles). |
 | 5 | Local fallback scope when the cloud is down (4.5) | **Decided 2026-12-13:** Configurable default `local_fallback_max_level=1` (`L1_RATE_CAP` only, within device cap) in `lease_config.json`. |

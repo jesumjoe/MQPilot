@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "open_decision_1_status": "CONFIRMED",
+  "open_decision_1_date": "2026-12-13",
+  "suppression_threshold_pct": 80.0,
+  "l1_rate_per_sec": 10.0,
+  "l1_burst": 20,
+  "rate_p99_margin": 2.0,
+  "payload_ratio_margin": 4.0,
+  "payload_abs_min_bytes": 256
+}

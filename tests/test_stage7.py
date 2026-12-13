@@ -71,17 +71,18 @@ class TestStage7Containment(unittest.TestCase):
                 hysteresis_cooldown_s=30.0,
                 dry_run=True,
             )
-            anom = {"device_id": "temp-sensor-01", "planes_triggered": ["ml_behavioral"], "confidence": 0.85, "evidence": ["ml"]}
+            anom_e1 = {"device_id": "temp-sensor-01", "planes_triggered": ["ml_behavioral"], "confidence": 0.85, "evidence": ["ml"]}
+            anom_e2 = {"device_id": "temp-sensor-01", "planes_triggered": ["ml_behavioral", "contract_topic"], "confidence": 0.85, "evidence": ["ml", "contract"]}
             clean = {"device_id": "temp-sensor-01", "planes_triggered": [], "confidence": 0.0}
 
-            # L0 -> L1 at t=100
-            st = ctrl.process_fused_event(anom, now_ts=100.0)
+            # L0 -> L1 at t=100 (E1 single-plane allows L1)
+            st = ctrl.process_fused_event(anom_e1, now_ts=100.0)
             self.assertEqual(st.level, 1)
             # Dwell not elapsed at t=120 -> stays L1
-            st = ctrl.process_fused_event(anom, now_ts=120.0)
+            st = ctrl.process_fused_event(anom_e2, now_ts=120.0)
             self.assertEqual(st.level, 1)
-            # Dwell elapsed at t=170 -> L2
-            st = ctrl.process_fused_event(anom, now_ts=170.0)
+            # Dwell elapsed at t=170 -> L2 (E2 two-plane allows L2)
+            st = ctrl.process_fused_event(anom_e2, now_ts=170.0)
             self.assertEqual(st.level, 2)
             self.assertIn("MQPILOT L2 temp-sensor-01", open(dyn, encoding="utf-8").read())
 
@@ -98,7 +99,7 @@ class TestStage7Containment(unittest.TestCase):
             self.assertEqual(st.level, 0)
 
             # Hysteresis: immediate anomaly at t=360 (< 30s cooldown) does NOT flap back to L1
-            st = ctrl.process_fused_event(anom, now_ts=360.0)
+            st = ctrl.process_fused_event(anom_e1, now_ts=360.0)
             self.assertEqual(st.level, 0)
             # Cleanup leaves # empty
             ctrl.cleanup_all(now_ts=400.0)
