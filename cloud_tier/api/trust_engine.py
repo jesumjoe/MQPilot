@@ -62,6 +62,11 @@ class TrustStateManager:
         self.containment_audit: List[Dict[str, Any]] = []
         self.alerts: List[Dict[str, Any]] = []
         self._alert_seq = 0
+        self._cmd_seq = 0
+        self.pending_commands: List[Dict[str, Any]] = []
+        self.enforcement_results: List[Dict[str, Any]] = []
+        self.desired_rule_table_hash: Optional[str] = None
+        self.last_heartbeat: Optional[Dict[str, Any]] = None
 
     def _compute_state(self, rec: Dict[str, Any]) -> str:
         if rec["admin_locked"] and rec["state"] in ("Contained", "Critical"):
@@ -282,6 +287,78 @@ class TrustStateManager:
                 "admin_override": True,
             }] + self.containment_audit)[:50]
             return True, f"Containment {device_id}: {old_lvl} -> {names[target_level]}"
+
+    def issue_signed_command(
+        self,
+        device_id: str,
+        level: int,
+        rule_spec: Dict[str, Any],
+        lease_seconds: float = 180.0,
+        evidence_ref: str = "",
+        preview_ref: str = "",
+        validity_s: float = 60.0,
+        now_ts: Optional[float] = None,
+        admin_approval_token: Optional[str] = None,
+    ) -> Tuple[bool, Dict[str, Any]]:
+        secret = os.environ.get("MQPILOT_CMD_SECRET", "")
+        if not secret:
+            return False, {"error": "MQPILOT_CMD_SECRET not configured"}
+        if device_id not in self.records:
+            return False, {"error": f"Unknown device {device_id}"}
+        now = float(now_ts if now_ts is not None else time.time())
+        with self._lock:
+            self._cmd_seq += 1
+            rec = self.records[device_id]
+            cmd: Dict[str, Any] = {
+                "command_id": f"cmd_{self._cmd_seq}_{int(now)}",
+                "sequence_id": self._cmd_seq,
+                "issued_at": now,
+                "valid_until": now + float(validity_s),
+                "device": {"id": device_id, "ip": rec["ip"]},
+                "level": int(level),
+                "rule_spec": dict(rule_spec),
+                "lease_seconds": float(lease_seconds),
+                "evidence_ref": evidence_ref,
+                "preview_ref": preview_ref,
+                "admin_locked": bool(rec.get("admin_locked", False)),
+            }
+            if admin_approval_token:
+                cmd["admin_approval_token"] = admin_approval_token
+            canonical = json.dumps(cmd, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            cmd["signature"] = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+            self.pending_commands.append(cmd)
+            return True, cmd
+
+    def ingest_enforcement_result(self, result: Dict[str, Any]) -> None:
+        if contains_raw_payload(result):
+            raise ValueError("FR9 violation in enforcement result")
+        with self._lock:
+            self.enforcement_results = ([result] + self.enforcement_results)[:50]
+
+    def ingest_heartbeat(self, hb: Dict[str, Any]) -> Tuple[bool, str]:
+        if contains_raw_payload(hb):
+            raise ValueError("FR9 violation in heartbeat")
+        edge_hash = str(hb.get("rule_table_hash", ""))
+        with self._lock:
+            self.last_heartbeat = dict(hb)
+            if self.desired_rule_table_hash is None:
+                self.desired_rule_table_hash = edge_hash
+                return True, "Baseline heartbeat hash recorded"
+            if edge_hash != self.desired_rule_table_hash:
+                self._alert_seq += 1
+                self.alerts.append({
+                    "id": self._alert_seq,
+                    "device_id": "edge_sensor",
+                    "device_name": "Edge Sensor",
+                    "severity": "HIGH",
+                    "state": "Observed",
+                    "message": f"HEARTBEAT_HASH_MISMATCH: desired={self.desired_rule_table_hash[:12]} actual={edge_hash[:12]}",
+                    "timestamp": int(hb.get("timestamp", time.time())),
+                })
+                if len(self.alerts) > 50:
+                    self.alerts.pop(0)
+                return False, "Heartbeat rule_table_hash mismatch"
+            return True, "Heartbeat matches desired state"
 
 
 class TIPGuard:

@@ -1,0 +1,8 @@
+{
+  "version": "1.0",
+  "rationale": "Grounded in measured ~4.19s Suricata reload latency and 60-300s verify cycles (Stage 7).",
+  "lease_seconds": 180.0,
+  "max_hold_s": 120.0,
+  "stepdown_interval_s": 60.0,
+  "local_fallback_max_level": 1
+}

@@ -98,5 +98,47 @@ def api_device_containment(device_id: str):
     return jsonify({"ok": ok, "message": msg}), (200 if ok else 403)
 
 
+@app.route("/api/commands/issue", methods=["POST"])
+def api_commands_issue():
+    data = request.get_json(force=True, silent=True) or {}
+    ok, resp = trust_mgr.issue_signed_command(
+        device_id=str(data.get("device_id", "")),
+        level=int(data.get("level", 0)),
+        rule_spec=data.get("rule_spec") or {},
+        lease_seconds=float(data.get("lease_seconds", 180.0)),
+        evidence_ref=str(data.get("evidence_ref", "")),
+        preview_ref=str(data.get("preview_ref", "")),
+        admin_approval_token=request.headers.get("X-Admin-Token") or data.get("admin_approval_token"),
+    )
+    return jsonify(resp), (200 if ok else 400)
+
+
+@app.route("/api/commands/pending")
+def api_commands_pending():
+    cmds = list(trust_mgr.pending_commands)
+    trust_mgr.pending_commands.clear()
+    return jsonify(cmds)
+
+
+@app.route("/api/ingest/enforcement", methods=["POST"])
+def api_ingest_enforcement():
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        trust_mgr.ingest_enforcement_result(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"status": "ok"})
+
+
+@app.route("/api/ingest/heartbeat", methods=["POST"])
+def api_ingest_heartbeat():
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        ok, msg = trust_mgr.ingest_heartbeat(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"ok": ok, "message": msg}), (200 if ok else 409)
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=False)

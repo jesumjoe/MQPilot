@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "decided_date": "2026-12-13",
+  "class_weights": {
+    "C1": 5.0,
+    "C2": 2.0,
+    "C3": 1.0
+  },
+  "downtime_weight_per_s": 1.0,
+  "formula": "sum_device(class_weight * (legit_msgs_blocked + downtime_weight_per_s * downtime_s))"
+}

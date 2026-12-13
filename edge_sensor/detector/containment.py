@@ -1,12 +1,15 @@
 """Stage 7: Closed-loop, criticality-bounded containment controller & hybrid rule generator."""
 from dataclasses import dataclass
 import difflib
+import hashlib
 import json
 import os
 import re
 import subprocess
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+GENESIS_HASH = "0" * 64
 
 DYNAMIC_RULES_PATH = os.environ.get("DYNAMIC_RULES_PATH", "/edge_sensor/rules/dynamic.rules")
 RELOAD_SCRIPT_PATH = os.environ.get("RELOAD_SCRIPT_PATH", "/edge_sensor/tools/reload_rules.sh")
@@ -196,6 +199,7 @@ class VerifyAndRelaxController:
         self._last_reload_wall: float = -1e9
         self.global_cap_active: bool = False
         self.audit_entries: List[Dict[str, Any]] = []
+        self._last_audit_hash: str = self._load_last_audit_hash()
 
         self.states: Dict[str, DeviceContainmentState] = {}
         for dev_id, src_ip in sorted(device_ips.items()):
@@ -244,6 +248,32 @@ class VerifyAndRelaxController:
         for cmd in self.rule_gen.build_l1_iptables_cmds(st.device_id, st.src_ip, enable=enable):
             self._exec(cmd)
 
+    def _load_last_audit_hash(self) -> str:
+        if not os.path.exists(self.audit_path):
+            return GENESIS_HASH
+        last_line = ""
+        try:
+            with open(self.audit_path, "r", encoding="utf-8") as af:
+                for line in af:
+                    if line.strip():
+                        last_line = line
+            if last_line:
+                obj = json.loads(last_line)
+                return str(obj.get("entry_hash", GENESIS_HASH))
+        except Exception:
+            pass
+        return GENESIS_HASH
+
+    def current_rule_table_hash(self) -> str:
+        """SHA-256 hash of active per-device containment levels + rendered dynamic rules."""
+        payload = {
+            "levels": {dev: st.level for dev, st in sorted(self.states.items())},
+            "global_cap": self.global_cap_active,
+            "rules": self.rule_gen.render_dynamic_rules(self.states),
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()
+
     def _write_audit(
         self,
         st: DeviceContainmentState,
@@ -254,7 +284,7 @@ class VerifyAndRelaxController:
         reload_ms: float,
         now_ts: float,
     ) -> None:
-        entry = {
+        entry: Dict[str, Any] = {
             "timestamp": now_ts,
             "device_key": f"{st.device_id}@{st.src_ip}",
             "device_id": st.device_id,
@@ -265,7 +295,11 @@ class VerifyAndRelaxController:
             "criticality_class": st.criticality_class,
             "rule_diff": diff.strip(),
             "reload_latency_ms": reload_ms,
+            "prev_hash": self._last_audit_hash,
         }
+        canonical = json.dumps(entry, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        entry["entry_hash"] = hashlib.sha256(canonical).hexdigest()
+        self._last_audit_hash = entry["entry_hash"]
         self.audit_entries.append(entry)
         try:
             os.makedirs(os.path.dirname(os.path.abspath(self.audit_path)), exist_ok=True)

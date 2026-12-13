@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
+.env
 edge_sensor/logs/
 edge_sensor/data/
 edge_sensor/models/

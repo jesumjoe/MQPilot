@@ -20,11 +20,16 @@ services:
       - NET_RAW
     sysctls:
       - net.ipv4.ip_forward=1
+    environment:
+      - CLOUD_API_URL=${EDGE_CLOUD_API_URL:-http://172.28.20.20:5000}
+      - MQPILOT_ADMIN_TOKEN=${MQPILOT_ADMIN_TOKEN:-dev-admin-token}
+      - MQPILOT_TIP_SECRET=${MQPILOT_TIP_SECRET:-dev-tip-secret}
+      - MQPILOT_CMD_SECRET=${MQPILOT_CMD_SECRET:-dev-cmd-secret}
     networks:
       device_net:
-        ipv4_address: 172.28.10.254
+        ipv4_address: ${EDGE_DEVICE_IP:-172.28.10.254}
       broker_net:
-        ipv4_address: 172.28.20.254
+        ipv4_address: ${EDGE_BROKER_IP:-172.28.20.254}
     volumes:
       - ./edge_sensor:/edge_sensor
       - ./traffic_gen:/traffic_gen:ro
@@ -37,27 +42,46 @@ services:
     cap_add:
       - NET_ADMIN
     ports:
-      - "1883:1883"
+      - "${BROKER_PORT:-1883}:1883"
     networks:
       broker_net:
-        ipv4_address: 172.28.20.10
+        ipv4_address: ${BROKER_IP:-172.28.20.10}
     volumes:
       - ./iot_broker/mosquitto.conf:/mosquitto/config/mosquitto.conf
-    command: /bin/sh -c "ip route replace 172.28.10.0/24 via 172.28.20.254 && exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf"
+    command: /bin/sh -c "ip route replace ${DEVICE_NET_SUBNET:-172.28.10.0/24} via ${EDGE_BROKER_IP:-172.28.20.254} && exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf"
 
   cloud_tier:
     image: python:3.11-slim
     container_name: cloud_tier
     ports:
-      - "5000:5000"
+      - "${CLOUD_PORT:-5000}:5000"
+    environment:
+      - MQPILOT_ADMIN_TOKEN=${MQPILOT_ADMIN_TOKEN:-dev-admin-token}
+      - MQPILOT_TIP_SECRET=${MQPILOT_TIP_SECRET:-dev-tip-secret}
+      - MQPILOT_CMD_SECRET=${MQPILOT_CMD_SECRET:-dev-cmd-secret}
     networks:
       broker_net:
-        ipv4_address: 172.28.20.20
+        ipv4_address: ${CLOUD_BROKER_IP:-172.28.20.20}
+      cloud_ui_net:
+        ipv4_address: ${CLOUD_UI_IP:-172.28.30.20}
     volumes:
       - ./cloud_tier/api:/cloud_tier/api
       - ./edge_sensor/logs:/edge_sensor/logs
     working_dir: /cloud_tier/api
     command: /bin/bash -c "pip install flask && python -m flask run --host=0.0.0.0"
+
+  dashboard:
+    build: ./cloud_tier/frontend
+    container_name: dashboard
+    ports:
+      - "${DASHBOARD_PORT:-3000}:80"
+    environment:
+      - CLOUD_API_URL=${DASHBOARD_CLOUD_API_URL:-http://cloud_tier:5000}
+    networks:
+      cloud_ui_net:
+        ipv4_address: ${DASHBOARD_UI_IP:-172.28.30.30}
+    depends_on:
+      - cloud_tier
 
   attacker_kali:
     build: ./attacker_kali
@@ -69,8 +93,8 @@ services:
       - ./traffic_gen:/traffic_gen
     networks:
       device_net:
-        ipv4_address: 172.28.10.10
-    command: /bin/bash -c "ip route replace 172.28.20.0/24 via 172.28.10.254 && tail -f /dev/null"
+        ipv4_address: ${KALI_IP:-172.28.10.10}
+    command: /bin/bash -c "ip route replace ${BROKER_NET_SUBNET:-172.28.20.0/24} via ${EDGE_DEVICE_IP:-172.28.10.254} && tail -f /dev/null"
 
   sim_temp_sensor_01:
     <<: *sim_common
@@ -86,7 +110,7 @@ services:
       - SIM_IDLE=${SIM_IDLE:-0}
     networks:
       device_net:
-        ipv4_address: 172.28.10.11
+        ipv4_address: ${SIM_TEMP_IP:-172.28.10.11}
 
   sim_humidity_sensor_02:
     <<: *sim_common
@@ -102,7 +126,7 @@ services:
       - SIM_IDLE=${SIM_IDLE:-0}
     networks:
       device_net:
-        ipv4_address: 172.28.10.12
+        ipv4_address: ${SIM_HUMIDITY_IP:-172.28.10.12}
 
   sim_camera_01:
     <<: *sim_common
@@ -118,7 +142,7 @@ services:
       - SIM_IDLE=${SIM_IDLE:-0}
     networks:
       device_net:
-        ipv4_address: 172.28.10.13
+        ipv4_address: ${SIM_CAMERA_IP:-172.28.10.13}
 
   sim_smart_switch_01:
     <<: *sim_common
@@ -134,7 +158,7 @@ services:
       - SIM_IDLE=${SIM_IDLE:-0}
     networks:
       device_net:
-        ipv4_address: 172.28.10.14
+        ipv4_address: ${SIM_SWITCH_IP:-172.28.10.14}
 
   sim_door_sensor_01:
     <<: *sim_common
@@ -150,7 +174,7 @@ services:
       - SIM_IDLE=${SIM_IDLE:-0}
     networks:
       device_net:
-        ipv4_address: 172.28.10.15
+        ipv4_address: ${SIM_DOOR_IP:-172.28.10.15}
 
   sim_smart_plug_01:
     <<: *sim_common
@@ -166,16 +190,21 @@ services:
       - SIM_IDLE=${SIM_IDLE:-0}
     networks:
       device_net:
-        ipv4_address: 172.28.10.16
+        ipv4_address: ${SIM_PLUG_IP:-172.28.10.16}
 
 networks:
   device_net:
     driver: bridge
     ipam:
       config:
-        - subnet: 172.28.10.0/24
+        - subnet: ${DEVICE_NET_SUBNET:-172.28.10.0/24}
   broker_net:
     driver: bridge
     ipam:
       config:
-        - subnet: 172.28.20.0/24
+        - subnet: ${BROKER_NET_SUBNET:-172.28.20.0/24}
+  cloud_ui_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${CLOUD_UI_NET_SUBNET:-172.28.30.0/24}
