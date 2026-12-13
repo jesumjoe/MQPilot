@@ -3,6 +3,7 @@ import os
 import time
 from flask import Flask, jsonify, request
 
+from explanations import build_device_explanation, build_posture_advisor
 from trust_engine import LAB_DEVICES, TIPGuard, TrustStateManager
 
 app = Flask(__name__)
@@ -138,6 +139,19 @@ def api_ingest_heartbeat():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify({"ok": ok, "message": msg}), (200 if ok else 409)
+
+
+@app.route("/api/devices/<device_id>/explanation")
+def api_device_explanation(device_id: str):
+    snap = trust_mgr.get_device_snapshot(device_id)
+    if snap is None:
+        return jsonify({"error": f"Unknown device {device_id}"}), 404
+    return jsonify(build_device_explanation(snap))
+
+
+@app.route("/api/posture")
+def api_posture():
+    return jsonify(build_posture_advisor())
 
 
 if __name__ == "__main__":

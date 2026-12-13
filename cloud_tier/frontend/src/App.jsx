@@ -3,6 +3,7 @@ import TopBar from "./components/TopBar";
 import StatsBar from "./components/StatsBar";
 import DeviceGrid from "./components/DeviceGrid";
 import ImpactPreviewPanel from "./components/ImpactPreviewPanel";
+import ExplanationPosturePanel from "./components/ExplanationPosturePanel";
 import AuditTimeline from "./components/AuditTimeline";
 import StateMachineDiagram from "./components/StateMachineDiagram";
 import AlertFeed from "./components/AlertFeed";
@@ -78,6 +79,7 @@ export default function App() {
           <DeviceGrid devices={devicesWithHistory} selectedId={selectedId} onSelect={setSelectedId} />
         </section>
         <ImpactPreviewPanel devices={devices} selectedId={selectedId} onSelect={setSelectedId} />
+        <ExplanationPosturePanel selectedId={selectedId} lastUpdated={lastUpdated} />
         <AuditTimeline entries={auditEntries} />
         <div className="bottom-panel">
           <StateMachineDiagram devices={devices} />

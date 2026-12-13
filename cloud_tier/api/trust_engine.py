@@ -56,6 +56,8 @@ class TrustStateManager:
                 "cap_applied": False,
                 "last_clean_ts": t0,
                 "admin_locked": False,
+                "last_sids": [],
+                "last_deviation_summary": [],
             }
         self.ip_to_id = {d["ip"]: d["id"] for d in self.devices}
         self.campaigns: List[Dict[str, Any]] = []
@@ -164,11 +166,29 @@ class TrustStateManager:
             rec["last_clean_ts"] = now
             rec["state"] = self._compute_state(rec)
 
+            sids: List[int] = []
+            for item in (evt.get("evidence") or []):
+                if isinstance(item, dict) and item.get("sid") is not None:
+                    try:
+                        sids.append(int(item["sid"]))
+                    except (TypeError, ValueError):
+                        pass
+            for s in (evt.get("suricata_sids") or []):
+                try:
+                    sids.append(int(s))
+                except (TypeError, ValueError):
+                    pass
+            if sids:
+                rec["last_sids"] = sorted(set(sids))
+            if isinstance(evt.get("deviation_summary"), list):
+                rec["last_deviation_summary"] = list(evt["deviation_summary"])[:5]
+
             ev_summary = {
                 "classification": evt.get("classification"),
                 "planes": planes,
                 "confidence": evt.get("confidence", 0.0),
                 "severity": evt.get("severity", "LOW"),
+                "sids": sorted(set(sids)),
                 "timestamp": int(now),
             }
             rec["recent_events"] = ([ev_summary] + rec["recent_events"])[:10]
@@ -260,9 +280,17 @@ class TrustStateManager:
                     "evidence_max_level": r.get("evidence_max_level"),
                     "effective_max_level": r.get("effective_max_level"),
                     "relax_history": list(r.get("relax_history", [])),
+                    "last_sids": list(r.get("last_sids", [])),
+                    "last_deviation_summary": list(r.get("last_deviation_summary", [])),
                 }
                 for r in self.records.values()
             ]
+
+    def get_device_snapshot(self, device_id: str, now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        for snap in self.snapshot_devices(now_ts=now_ts):
+            if snap["id"] == device_id:
+                return snap
+        return None
 
     def ingest_containment_audit(self, entry: Dict[str, Any]) -> None:
         if contains_raw_payload(entry):
@@ -299,6 +327,17 @@ class TrustStateManager:
                     rec["evidence_max_level"] = entry.get("evidence_max_level")
                 if "effective_max_level" in entry:
                     rec["effective_max_level"] = entry.get("effective_max_level")
+                ev_raw = entry.get("trigger_evidence")
+                if isinstance(ev_raw, list):
+                    aud_sids = []
+                    for it in ev_raw:
+                        if isinstance(it, dict) and it.get("sid") is not None:
+                            try:
+                                aud_sids.append(int(it["sid"]))
+                            except (TypeError, ValueError):
+                                pass
+                    if aud_sids:
+                        rec["last_sids"] = sorted(set(aud_sids))
 
                 old_r = level_rank.get(old_lvl, 0)
                 new_r = level_rank.get(new_lvl, 0)
