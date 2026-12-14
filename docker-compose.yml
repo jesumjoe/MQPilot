@@ -67,6 +67,7 @@ services:
     volumes:
       - ./cloud_tier/api:/cloud_tier/api
       - ./edge_sensor/logs:/edge_sensor/logs
+      - ./edge_sensor/detector:/edge_sensor/detector:ro
       - ./models:/models:ro
     working_dir: /cloud_tier/api
     command: /bin/bash -c "pip install flask && python -m flask run --host=0.0.0.0"

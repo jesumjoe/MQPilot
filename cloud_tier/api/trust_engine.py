@@ -10,6 +10,36 @@ from typing import Any, Dict, List, Optional, Tuple
 STATES = ("Normal", "Observed", "Suspicious", "Contained", "Critical")
 RECOVERY_INTERVAL_S = 6.0 * 3600.0  # +1 trust per 6 hours of clean behaviour
 DEFAULT_FLAG_TTL_S = 1800.0
+LEVEL_NAMES_LIST = ["L0_OBSERVE", "L1_RATE_CAP", "L2_CONTRACT_RESTRICT", "L3_SAFE_MODE", "L4_ISOLATE"]
+LEVEL_TO_INT = {name: idx for idx, name in enumerate(LEVEL_NAMES_LIST)}
+
+_DETECTOR_CANDIDATE_DIRS = [
+    "/edge_sensor/detector",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "edge_sensor", "detector"),
+]
+
+
+def _load_detector_json(filename: str, fallback: Dict[str, Any]) -> Dict[str, Any]:
+    for d in _DETECTOR_CANDIDATE_DIRS:
+        p = os.path.join(d, filename)
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+    return dict(fallback)
+
+
+def _load_evidence_engine() -> Any:
+    import sys
+    for d in _DETECTOR_CANDIDATE_DIRS:
+        if os.path.exists(os.path.join(d, "evidence_policy.py")):
+            if d not in sys.path:
+                sys.path.insert(0, d)
+            try:
+                from evidence_policy import EvidencePolicyEngine
+                return EvidencePolicyEngine(_load_detector_json("evidence_policy_config.json", {}))
+            except Exception:
+                pass
+    return None
 
 LAB_DEVICES = [
     {"id": "temp-sensor-01", "name": "Temp Sensor 01", "ip": "172.28.10.11", "topic": "devices/temp-sensor-01/telemetry", "criticality_class": "C3", "max_auto_level": 4},
@@ -58,8 +88,15 @@ class TrustStateManager:
                 "admin_locked": False,
                 "last_sids": [],
                 "last_deviation_summary": [],
+                "level_entered_ts": t0,
+                "last_relaxed_ts": -1e9,
+                "last_lease_issued_ts": 0.0,
+                "clean_streak": 0,
             }
         self.ip_to_id = {d["ip"]: d["id"] for d in self.devices}
+        self.evidence_engine = _load_evidence_engine()
+        self.preview_cfg = _load_detector_json("preview_config.json", {"suppression_threshold_pct": 80.0})
+        self.lease_cfg = _load_detector_json("lease_config.json", {"lease_seconds": 180.0})
         self.campaigns: List[Dict[str, Any]] = []
         self.containment_audit: List[Dict[str, Any]] = []
         self.alerts: List[Dict[str, Any]] = []
@@ -143,6 +180,7 @@ class TrustStateManager:
                 rec["metrics"]["anomaly_score"] = round(float(evt["anomaly_score"]), 3)
 
             if not planes:
+                self._decide_and_issue_containment_locked(rec, evt, now)
                 return dict(rec)
 
             # Determine deduction per Stage 6 rules
@@ -205,6 +243,7 @@ class TrustStateManager:
             })
             if len(self.alerts) > 50:
                 self.alerts.pop(0)
+            self._decide_and_issue_containment_locked(rec, evt, now)
             return dict(rec)
 
     def ingest_campaign_event(self, camp: Dict[str, Any], now_ts: Optional[float] = None) -> None:
@@ -227,6 +266,7 @@ class TrustStateManager:
                     })
                     rec["last_clean_ts"] = now
                     rec["state"] = self._compute_state(rec)
+                    self._decide_and_issue_containment_locked(rec, camp, now, is_campaign=True)
 
     def admin_release(
         self,
@@ -375,6 +415,236 @@ class TrustStateManager:
                 "admin_override": True,
             }] + self.containment_audit)[:50]
             return True, f"Containment {device_id}: {old_lvl} -> {names[target_level]}"
+
+    def _select_from_preview_vector(
+        self,
+        preview_vector: List[Dict[str, Any]],
+        effective_cap: int,
+        current_level: int,
+    ) -> Tuple[int, bool, str]:
+        threshold = float(self.preview_cfg.get("suppression_threshold_pct", 80.0))
+        cap = max(1, min(4, int(effective_cap)))
+        if not preview_vector:
+            chosen = min(cap, max(1, current_level + 1))
+            return chosen, (current_level + 1) > cap, f"no_preview_buffered; step_to_L{chosen}_within_cap_L{cap}"
+        eligible = [v for v in preview_vector if int(v.get("level", 99)) <= cap]
+        if not eligible:
+            return min(cap, 1), False, f"fallback_L{min(cap, 1)}"
+        tot_abn = int(preview_vector[0].get("abnormal_messages_total", 0))
+        if tot_abn == 0:
+            chosen = min(cap, max(1, current_level + 1))
+            return chosen, (current_level + 1) > cap, f"no_abnormal_header_events_buffered; fallback_step_to_L{chosen}_within_cap_L{cap}"
+        meeting = [v for v in eligible if float(v.get("suppression_pct", 0.0)) >= threshold]
+        if meeting:
+            best = min(
+                meeting,
+                key=lambda v: (
+                    int(v.get("normal_messages_blocked", 0)),
+                    0 if v.get("heartbeat_preserved", True) else 1,
+                    0 if v.get("command_preserved", True) else 1,
+                    int(v.get("level", 1)),
+                ),
+            )
+            lvl = int(best["level"])
+            return lvl, False, (
+                f"lowest_collateral_meeting_X={threshold:.1f}%: "
+                f"L{lvl} blocks {best.get('abnormal_messages_blocked')}/{tot_abn} "
+                f"({float(best.get('suppression_pct', 0.0)):.1f}%) abnormal, {best.get('normal_messages_blocked')} normal"
+            )
+        above_cap_meeting = [v for v in preview_vector if int(v.get("level", 0)) > cap and float(v.get("suppression_pct", 0.0)) >= threshold]
+        best = min(
+            eligible,
+            key=lambda v: (
+                -float(v.get("suppression_pct", 0.0)),
+                int(v.get("normal_messages_blocked", 0)),
+                0 if v.get("heartbeat_preserved", True) else 1,
+                int(v.get("level", 1)),
+            ),
+        )
+        lvl = int(best["level"])
+        cap_lim = len(above_cap_meeting) > 0
+        reason = (
+            f"cap_limited_at_L{cap}_below_X={threshold:.1f}%: best_in_cap=L{lvl} ({float(best.get('suppression_pct', 0.0)):.1f}%)"
+            if cap_lim
+            else f"max_achievable_suppression_below_X={threshold:.1f}%: L{lvl} ({float(best.get('suppression_pct', 0.0)):.1f}%)"
+        )
+        return lvl, cap_lim, reason
+
+    def _decide_and_issue_containment_locked(
+        self,
+        rec: Dict[str, Any],
+        evt: Dict[str, Any],
+        now: float,
+        is_campaign: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Option 1: Cloud-side Evidence x Criticality + Preview selection -> automatic signed command."""
+        if not os.environ.get("MQPILOT_CMD_SECRET", ""):
+            return None
+        dev_id = rec["id"]
+        cur_lvl = LEVEL_TO_INT.get(str(rec.get("containment_level", "L0_OBSERVE")), 0)
+        max_auto = int(rec.get("max_auto_level", 2))
+        lease_s = float(os.environ.get("MQPILOT_LEASE_SECONDS", self.lease_cfg.get("lease_seconds", 180.0)))
+        min_dwell_s = float(os.environ.get("MQPILOT_MIN_DWELL_S", 60.0))
+        clean_to_relax = int(os.environ.get("MQPILOT_CLEAN_WINDOWS_TO_RELAX", 3))
+        hyst_s = float(os.environ.get("MQPILOT_HYSTERESIS_COOLDOWN_S", 30.0))
+
+        planes = list(evt.get("planes_triggered") or [])
+        conf = float(evt.get("confidence", 0.0))
+        high_risk = is_campaign or (len(planes) > 0 and conf >= 0.70)
+        preview_vec = list(evt.get("preview_vector") or [])
+        if is_campaign and isinstance(evt.get("preview_vectors_by_device"), dict):
+            preview_vec = list(evt["preview_vectors_by_device"].get(dev_id) or [])
+
+        if high_risk:
+            rec["clean_streak"] = 0
+            if self.evidence_engine is not None:
+                ev_dec = self.evidence_engine.evaluate(evt, max_auto)
+            else:
+                ev_max = 4 if is_campaign else (2 if len(planes) >= 2 else 1)
+                ev_dec = {
+                    "evidence_tier": "E3" if is_campaign else ("E2" if len(planes) >= 2 else "E1"),
+                    "triggered_planes": planes,
+                    "evidence_max_level": ev_max,
+                    "effective_max_level": min(max_auto, ev_max),
+                }
+            eff_cap = int(ev_dec["effective_max_level"])
+            if eff_cap <= 0:
+                return None
+
+            target = cur_lvl
+            cap_lim = False
+            sel_reason = ""
+            if cur_lvl == 0:
+                if (now - float(rec.get("last_relaxed_ts", -1e9))) >= hyst_s:
+                    target, cap_lim, sel_reason = self._select_from_preview_vector(preview_vec, eff_cap, 0)
+                    target = min(eff_cap, target)
+            elif (now - float(rec.get("level_entered_ts", 0.0))) >= min_dwell_s and cur_lvl < eff_cap:
+                prop, cap_lim, sel_reason = self._select_from_preview_vector(preview_vec, eff_cap, cur_lvl)
+                target = min(eff_cap, max(prop, cur_lvl + 1))
+
+            if target != cur_lvl:
+                old_name = LEVEL_NAMES_LIST[cur_lvl]
+                new_name = LEVEL_NAMES_LIST[target]
+                rec["containment_level"] = new_name
+                rec["cap_applied"] = bool(cap_lim or (target == max_auto and eff_cap < 4))
+                rec["level_entered_ts"] = now
+                rec["clean_streak"] = 0
+                if preview_vec:
+                    rec["latest_preview_vector"] = preview_vec
+                rec["chosen_level"] = new_name
+                rec["selection_reason"] = sel_reason
+                rec["evidence_tier"] = ev_dec["evidence_tier"]
+                rec["triggered_planes"] = list(ev_dec["triggered_planes"])
+                rec["evidence_max_level"] = ev_dec["evidence_max_level"]
+                rec["effective_max_level"] = eff_cap
+                step = {
+                    "timestamp": int(now),
+                    "old_level": old_name,
+                    "new_level": new_name,
+                    "direction": "escalate",
+                    "reason": sel_reason,
+                    "evidence_tier": ev_dec["evidence_tier"],
+                    "entry_hash": "",
+                }
+                rec["relax_history"] = ([step] + list(rec.get("relax_history", [])))[:10]
+                self.containment_audit = ([{
+                    "timestamp": int(now),
+                    "device_id": dev_id,
+                    "criticality_class": rec.get("criticality_class", "C1"),
+                    "old_level": old_name,
+                    "new_level": new_name,
+                    "chosen_level": new_name,
+                    "cap_applied": rec["cap_applied"],
+                    "evidence_tier": ev_dec["evidence_tier"],
+                    "triggered_planes": list(ev_dec["triggered_planes"]),
+                    "evidence_max_level": ev_dec["evidence_max_level"],
+                    "effective_max_level": eff_cap,
+                    "selection_reason": sel_reason,
+                    "preview_vector": preview_vec,
+                }] + self.containment_audit)[:50]
+                return self._enqueue_signed_command_locked(
+                    rec, target, {"planes": ev_dec["triggered_planes"], "tier": ev_dec["evidence_tier"]},
+                    lease_s, evidence_ref=str(evt.get("classification", "")), preview_ref=sel_reason[:80], now=now,
+                )
+            elif cur_lvl > 0 and (now - float(rec.get("last_lease_issued_ts", 0.0))) >= (lease_s * 0.5):
+                return self._enqueue_signed_command_locked(
+                    rec, cur_lvl, {"reason": "lease_renewal"}, lease_s,
+                    evidence_ref="lease_renewal", preview_ref="", now=now,
+                )
+        else:
+            # Clean window: verify-and-relax ONLY when NOT admin_locked
+            if cur_lvl > 0 and not rec.get("admin_locked", False):
+                rec["clean_streak"] = int(rec.get("clean_streak", 0)) + 1
+                if (now - float(rec.get("level_entered_ts", 0.0))) >= min_dwell_s and rec["clean_streak"] >= clean_to_relax:
+                    new_lvl = max(0, cur_lvl - 1)
+                    old_name = LEVEL_NAMES_LIST[cur_lvl]
+                    new_name = LEVEL_NAMES_LIST[new_lvl]
+                    rec["containment_level"] = new_name
+                    rec["cap_applied"] = False
+                    rec["level_entered_ts"] = now
+                    rec["last_relaxed_ts"] = now
+                    rec["clean_streak"] = 0
+                    rec["chosen_level"] = new_name
+                    rec["selection_reason"] = "verify_and_relax_clean_streak"
+                    step = {
+                        "timestamp": int(now),
+                        "old_level": old_name,
+                        "new_level": new_name,
+                        "direction": "relax",
+                        "reason": "verify_and_relax_clean_streak",
+                        "evidence_tier": rec.get("evidence_tier"),
+                        "entry_hash": "",
+                    }
+                    rec["relax_history"] = ([step] + list(rec.get("relax_history", [])))[:10]
+                    self.containment_audit = ([{
+                        "timestamp": int(now),
+                        "device_id": dev_id,
+                        "criticality_class": rec.get("criticality_class", "C1"),
+                        "old_level": old_name,
+                        "new_level": new_name,
+                        "chosen_level": new_name,
+                        "cap_applied": False,
+                        "selection_reason": "verify_and_relax_clean_streak",
+                    }] + self.containment_audit)[:50]
+                    return self._enqueue_signed_command_locked(
+                        rec, new_lvl, {"reason": "verify_and_relax_clean_streak"}, lease_s,
+                        evidence_ref="verify_and_relax", preview_ref="", now=now,
+                    )
+        return None
+
+    def _enqueue_signed_command_locked(
+        self,
+        rec: Dict[str, Any],
+        level: int,
+        rule_spec: Dict[str, Any],
+        lease_seconds: float,
+        evidence_ref: str,
+        preview_ref: str,
+        now: float,
+    ) -> Optional[Dict[str, Any]]:
+        secret = os.environ.get("MQPILOT_CMD_SECRET", "")
+        if not secret:
+            return None
+        self._cmd_seq += 1
+        cmd: Dict[str, Any] = {
+            "command_id": f"cmd_{self._cmd_seq}_{int(now)}",
+            "sequence_id": self._cmd_seq,
+            "issued_at": now,
+            "valid_until": now + 60.0,
+            "device": {"id": rec["id"], "ip": rec["ip"]},
+            "level": int(level),
+            "rule_spec": dict(rule_spec),
+            "lease_seconds": float(lease_seconds),
+            "evidence_ref": evidence_ref,
+            "preview_ref": preview_ref,
+            "admin_locked": bool(rec.get("admin_locked", False)),
+        }
+        canonical = json.dumps(cmd, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        cmd["signature"] = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+        self.pending_commands.append(cmd)
+        rec["last_lease_issued_ts"] = now
+        self.desired_rule_table_hash = None
+        return cmd
 
     def issue_signed_command(
         self,

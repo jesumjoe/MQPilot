@@ -56,10 +56,10 @@ class CommandChannelReceiver:
         else:
             with open(lease_config_path, "r", encoding="utf-8") as cf:
                 cfg = json.load(cf)
-        self.default_lease_seconds: float = float(cfg["lease_seconds"])
-        self.max_hold_s: float = float(cfg["max_hold_s"])
-        self.stepdown_interval_s: float = float(cfg["stepdown_interval_s"])
-        self.local_fallback_max_level: int = int(cfg["local_fallback_max_level"])
+        self.default_lease_seconds: float = float(os.environ.get("MQPILOT_LEASE_SECONDS", cfg["lease_seconds"]))
+        self.max_hold_s: float = float(os.environ.get("MQPILOT_MAX_HOLD_S", cfg["max_hold_s"]))
+        self.stepdown_interval_s: float = float(os.environ.get("MQPILOT_STEPDOWN_INTERVAL_S", cfg["stepdown_interval_s"]))
+        self.local_fallback_max_level: int = int(os.environ.get("MQPILOT_LOCAL_FALLBACK_MAX_LEVEL", cfg["local_fallback_max_level"]))
 
         self.last_sequence_id: int = 0
         self.leases: Dict[str, LeaseEntry] = {}

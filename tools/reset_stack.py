@@ -33,8 +33,8 @@ def main() -> int:
     )
     _run(["docker", "exec", "edge_sensor", "sh", "-c", cleanup_sh])
 
-    # 3. Restart cloud_tier to restore fresh Normal/100 trust state
-    _run(["docker", "compose", "restart", "cloud_tier"])
+    # 3. Restart cloud_tier and edge_sensor so TrustStateManager & CommandChannelReceiver sequence_id stay synced
+    _run(["docker", "compose", "restart", "cloud_tier", "edge_sensor"])
 
     # 4. Wait for cloud_tier Flask API (bypassing any host HTTP proxy for localhost)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

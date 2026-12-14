@@ -3,7 +3,8 @@
   "open_decision_2_status": "CONFIRMED",
   "open_decision_2_date": "2026-12-13",
   "plane_aliases": {
-    "identity_spoof": "identity"
+    "identity_spoof": "identity",
+    "contract": "contract_topic"
   },
   "independent_planes": [
     "ml_behavioral",

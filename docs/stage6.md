@@ -10,6 +10,7 @@
   - Recovery: `+1` per `6 hours` (`21600s`) of clean behaviour (supports simulated `now_ts` for testing).
   - Flag TTL expiry (`expires_at`) clears stale active flags cleanly.
 - **5-State Machine:** `Normal` -> `Observed` -> `Suspicious` -> `Contained` -> `Critical`. Entering `Contained` or `Critical` sets `admin_locked=True` so automatic recovery/TTL expiry cannot release a device without **admin-authenticated release** (`POST /api/devices/<id>/release`, checking `X-Admin-Token` against env var `MQPILOT_ADMIN_TOKEN` via `hmac.compare_digest`).
+  - Thresholds (`trust_engine.py:L78-L86`): `Critical` (`trust_score < 20` or `deduction >= 20`, `admin_locked`), `Contained` (`trust_score < 45`, `admin_locked`), `Suspicious` (`trust_score < 70` or `deduction >= 10`), `Observed` (`trust_score < 85` or `len(active_flags) > 0`), `Normal` (`trust_score >= 85` and `len(active_flags) == 0`).
 
 ## 3. TIP Monotonic `sequence_id` Guard & HMAC Verification
 - `TIPGuard` (`POST /api/tip/ingest`) rejects any package with `sequence_id <= last_sequence_id` (replay or out-of-order) and verifies HMAC-SHA256 using `MQPILOT_TIP_SECRET` env var (no hardcoded secrets).

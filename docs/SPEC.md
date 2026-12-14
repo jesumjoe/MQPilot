@@ -30,6 +30,19 @@ Stages 0–7 are complete and live-verified. The following behaviours are baseli
 | Containment | L0–L4 ladder; C1/C2/C3 caps with `CapViolationError`; verify-and-relax; audit log; live L0→L1→L2→L0 verified. Rule reload measured at about 4.19 s. |
 | Admin lock | `Contained` and `Critical` states stay `admin_locked` until released with the admin token (`hmac.compare_digest`). |
 
+#### Stage 6 State-Threshold Table & `admin_release` Deviation (`cloud_tier/api/trust_engine.py`, Commit `089141c`)
+- **5-State Thresholds (`trust_engine.py:L78-L86`, aligned 1-to-1):**
+  | State | Trigger Condition (`trust_engine.py:L78-L86`) | `admin_locked`? |
+  |---|---|---|
+  | `Critical` | `trust_score < 20` OR any active flag has `deduction >= 20` | **Yes** |
+  | `Contained` | `trust_score < 45` | **Yes** |
+  | `Suspicious` | `trust_score < 70` OR any active flag has `deduction >= 10` | No |
+  | `Observed` | `trust_score < 85` OR `len(active_flags) > 0` | No |
+  | `Normal` | `trust_score >= 85` AND `len(active_flags) == 0` | No |
+- **Stage 6 `admin_release` Deviation (preserved unchanged to protect Section 8 frozen `admin_locked` release semantics):**
+  1. Releasing a device to `"Normal"` clears `active_flags` and sets `trust_score = max(rec["trust_score"], 85)` (`trust_engine.py:L290-L292`).
+  2. `admin_release` does not record a pre-release trust-score history entry prior to applying the `>= 85` floor.
+
 ### Criticality classes (existing config)
 
 | Class | Devices | Max automatic level | Admin approval needed for |
@@ -69,7 +82,10 @@ Also a contribution: a reproducible evaluation method (deterministic seeded simu
 | 4 Dashboard | Own container (React served by a web server) | Calls the cloud REST API only. Never talks to the edge or the broker. |
 
 ### Architecture rules
-- Closed loop: Simulation → Edge → Cloud decision → signed command → Edge enforcement → enforcement result back to Cloud. The dashboard is a read-only view of the cloud.
+- **Closed loop — Option 1 (Edge Count-Only Preview + Cloud Decision & Signed Command):**
+  1. **Edge (`edge_sensor`):** Maintains a per-device sliding buffer of recent header-only `mqtt_tap` events (`ts`, `pkt_type`, `topic`, `qos`, `retain`, `payload_len`; strictly FR9-safe, zero raw payload text). On every fused window (`DeviceMatchedFusionEngine`) and campaign alert, computes the count-only `preview_vector` (`L1–L4`) via `ImpactPreviewEngine` and posts it with integer Suricata `sids` and feature-only `deviation_summary` to `/api/ingest/fused` / `/api/ingest/campaign` (reporting clean windows when containment `level > 0`). Polls `GET /api/commands/pending`, verifies & enforces signed commands via `CommandChannelReceiver` (signature, monotonic `sequence_id`, validity window, edge `criticality_config.json` cap re-check, FR9), posts enforcement results to `/api/ingest/enforcement` and rule-table heartbeats to `/api/ingest/heartbeat`, runs periodic `tick_leases()` (hold `max_hold_s` then step down 1 level per `stepdown_interval_s` with local alert when cloud is unreachable; no expiry for `admin_locked`), and applies Section 4.5 local fallback (`<= L1`) when cloud is unreachable.
+  2. **Cloud (`cloud_tier`):** On `/api/ingest/fused` and `/api/ingest/campaign` (including clean-window ticks when `level > 0`), evaluates `EvidencePolicyEngine` (`E1–E3`) + `criticality_config.json` cap (`C1–C3`) + edge-supplied `preview_vector` + verify-and-relax dwell/clean-window/hysteresis rules, automatically calls `issue_signed_command(...)` on level changes (never auto-relaxing `admin_locked` devices), and records full decision metadata in `TrustStateManager` and hash-chained `containment_audit.jsonl`.
+  3. **Dashboard:** Read-only view of the cloud REST API; never talks to `edge_sensor` or `iot_broker`.
 - The broker stays a separate container behind the sensor so MQTT traffic still passes through the sensor. Do not run the broker on the sensor host.
 - Edge autonomy: the edge keeps detection, the permanent Suricata rules and the safe expiry policy (Section 4) with the cloud unreachable. The cloud improves decisions but is not required for the edge to protect itself.
 - Deployment: develop and test everything on one laptop with Docker Compose. For the demo, optionally move only the cloud and dashboard to a second laptop. Do not split the simulation and the sensor across machines.
@@ -213,6 +229,7 @@ Regression gate (run after every step): 46 unit tests; live L0 → L1 → L2 →
 | B4 | Evidence × criticality policy | Section 5 C2 done-when satisfied. | C2 |
 | B5 | Dashboard redesign around the contribution | Shows candidate levels with predicted collateral, chosen action and reason, cap indicator, audit timeline, relax steps. | Architecture |
 | B6 | Explanations and Posture Advisor | C4 done; endpoints live in dashboard. | C4 |
+| B6b | Wire live closed-loop control (Option 1) | Edge count-only preview -> cloud decision & signed command -> edge enforcement & heartbeat -> verify-and-relax & cloud-outage fallback/step-down live with zero manual API calls. | Architecture |
 | B7 | Full evaluation run | All policies on all attacks; hypotheses H1–H3 reported. | C5, C3 |
 | B8 | Report and demo | Section 6 D complete. | Stage 10 |
 

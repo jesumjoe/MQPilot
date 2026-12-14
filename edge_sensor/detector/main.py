@@ -1,14 +1,17 @@
-"""Stage 6: Live Edge-to-Cloud Pipeline (mqtt_tap + Suricata eve.json -> Scorer -> Fusion -> Cloud API)."""
-from collections import defaultdict
+"""Stage 6 + B6b (Option 1): Live Edge-to-Cloud Closed-Loop Pipeline."""
+from collections import defaultdict, deque
 import json
 import os
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 import urllib.request
 
+from .command_channel import CommandChannelReceiver
 from .config import EVE_JSON_PATH
+from .containment import VerifyAndRelaxController
 from .feature_extractor import PerDeviceFeatureExtractor, parse_eve_timestamp
 from .fusion_engine import DeviceMatchedFusionEngine
+from .impact_preview import ImpactPreviewEngine, normalize_header_event
 from .schemas import FEATURE_ORDER
 from .scorer import DeviceAnomalyScorer
 
@@ -18,7 +21,7 @@ MODEL_DIR = os.environ.get("MODEL_DIR", "/models/v1.0")
 PROFILES_PATH = os.environ.get("PROFILES_PATH", "/traffic_gen/simulator/config/profiles.json")
 
 
-def _post_json(url: str, payload: Dict[str, Any], timeout_s: float = 2.0) -> None:
+def _post_json(url: str, payload: Dict[str, Any], timeout_s: float = 2.0) -> bool:
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -27,14 +30,29 @@ def _post_json(url: str, payload: Dict[str, Any], timeout_s: float = 2.0) -> Non
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout_s):
-            pass
+            return True
     except Exception:
-        pass
+        return False
 
 
-def build_fused_payload(fev_dict: Dict[str, Any], packet_rate: float = 0.0, anomaly_score: float = 0.0) -> Dict[str, Any]:
-    """FR9-compliant cloud payload: metadata, scores, SIDs, deviation_summary only (no raw MQTT payload text)."""
-    return {
+def _get_json(url: str, timeout_s: float = 2.0) -> Optional[Any]:
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def build_fused_payload(
+    fev_dict: Dict[str, Any],
+    packet_rate: float = 0.0,
+    anomaly_score: float = 0.0,
+    preview_vector: Optional[List[Dict[str, Any]]] = None,
+    deviation_summary: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """FR9-compliant cloud payload: metadata, scores, SIDs, preview counts only (no raw MQTT payload text)."""
+    payload: Dict[str, Any] = {
         "device_key": fev_dict["device_key"],
         "device_id": fev_dict["device_id"],
         "src_ip": fev_dict["src_ip"],
@@ -48,10 +66,15 @@ def build_fused_payload(fev_dict: Dict[str, Any], packet_rate: float = 0.0, anom
         "packet_rate": packet_rate,
         "anomaly_score": anomaly_score,
     }
+    if preview_vector is not None:
+        payload["preview_vector"] = preview_vector
+    if deviation_summary:
+        payload["deviation_summary"] = deviation_summary
+    return payload
 
 
 class LiveEdgePipeline:
-    """Connects live tap/EVE streams to PerDeviceFeatureExtractor, Scorer, FusionEngine, and Cloud API."""
+    """Connects live tap/EVE streams to Scorer, Fusion, Preview, Cloud API, CommandChannel & Lease expiry."""
 
     def __init__(
         self,
@@ -59,16 +82,22 @@ class LiveEdgePipeline:
         profiles_path: str = PROFILES_PATH,
         cloud_url: str = CLOUD_API_URL,
         post_fn=None,
+        get_fn=None,
+        dry_run: bool = False,
     ) -> None:
         self.cloud_url = cloud_url.rstrip("/")
         self._post = post_fn or _post_json
-        profs = json.load(open(profiles_path, encoding="utf-8"))["devices"]
+        self._get = get_fn or _get_json
+        with open(profiles_path, encoding="utf-8") as pf:
+            profs = json.load(pf)["devices"]
         self.exp_ips = {cid: p["src_ip"] for cid, p in profs.items()}
         self.reg_ips = {p["src_ip"]: cid for cid, p in profs.items()}
 
         self.scorer = DeviceAnomalyScorer(model_dir)
-        dev_profiles = json.load(open(os.path.join(model_dir, "device_profile.json"), encoding="utf-8"))
-        fusion_cfg = json.load(open(os.path.join(model_dir, "fusion_config.json"), encoding="utf-8"))
+        with open(os.path.join(model_dir, "device_profile.json"), encoding="utf-8") as dpf:
+            dev_profiles = json.load(dpf)
+        with open(os.path.join(model_dir, "fusion_config.json"), encoding="utf-8") as fcf:
+            fusion_cfg = json.load(fcf)
         dev_win_sizes = {d: float(m["window_s"]) for d, m in self.scorer.manifest["devices"].items()}
 
         self.extractor = PerDeviceFeatureExtractor(
@@ -84,6 +113,12 @@ class LiveEdgePipeline:
             campaign_min_devices=int(fusion_cfg.get("campaign_min_devices", 3)),
             campaign_score_threshold=None,
         )
+        self.preview_engine = ImpactPreviewEngine(dev_profiles)
+        self.rule_controller = VerifyAndRelaxController(self.exp_ips, dev_profiles, dry_run=dry_run)
+        self.cmd_receiver = CommandChannelReceiver(self.rule_controller)
+        self.cloud_reachable: bool = True
+        self._last_heartbeat_ts: float = 0.0
+        self._recent_events: Dict[str, Deque[Dict[str, Any]]] = {d: deque(maxlen=300) for d in self.exp_ips}
         self._topics_by_win: Dict[Tuple[str, int], Set[str]] = defaultdict(set)
         self._fleet_buffer: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
 
@@ -101,6 +136,9 @@ class LiveEdgePipeline:
             rel_t = self.extractor._to_rel_time(raw_ts) if raw_ts > 0 else 0.0
             dev = self.reg_ips.get(src_ip)
             if dev:
+                ne = normalize_header_event(tap_ev)
+                if ne is not None:
+                    self._recent_events[dev].append(ne)
                 w_sz = self.extractor.window_size_for(dev, f"{dev}@{src_ip}")
                 w_idx = int(rel_t // w_sz)
                 m = tap_ev.get("mqtt", {})
@@ -132,12 +170,24 @@ class LiveEdgePipeline:
                     deviation_summary=d_sum,
                     observed_topics=obs_t,
                 )
+                pvec = self.preview_engine.preview_all_levels(dev, list(self._recent_events[dev]))
                 payload = build_fused_payload(
                     fev.to_dict(),
                     packet_rate=float(win.features.get("mqtt_events_per_second", 0.0)),
                     anomaly_score=float(s_res["score"]),
+                    preview_vector=pvec,
+                    deviation_summary=d_sum,
                 )
-                self._post(f"{self.cloud_url}/api/ingest/fused", payload)
+                active_lvl = self.rule_controller.states[dev].level if dev in self.rule_controller.states else 0
+                if fev.planes_triggered or active_lvl > 0:
+                    ok = self._post(f"{self.cloud_url}/api/ingest/fused", payload)
+                    if ok is False:
+                        self.cloud_reachable = False
+                        if fev.planes_triggered:
+                            strong_fast = any(p in ("canary", "identity", "signature") for p in fev.planes_triggered) or len(fev.planes_triggered) >= 2
+                            self.cmd_receiver.apply_local_fallback(dev, strong_fast, now_ts=time.time(), cloud_reachable=False)
+                    elif ok is True:
+                        self.cloud_reachable = True
                 emitted.append(payload)
 
                 f_idx = int(win.window_start // 300.0)
@@ -155,7 +205,16 @@ class LiveEdgePipeline:
                     for _, sts in agg.items():
                         cev = self.fusion.evaluate_campaign_window(f_idx * 300.0, (f_idx + 1) * 300.0, sts)
                         if cev and cev.classification == "CAMPAIGN_COORDINATED":
-                            self._post(f"{self.cloud_url}/api/ingest/campaign", cev.to_dict())
+                            cdict = cev.to_dict()
+                            cdict["preview_vectors_by_device"] = {
+                                d: self.preview_engine.preview_all_levels(d, list(self._recent_events.get(d, [])))
+                                for d in cev.affected_devices
+                            }
+                            ok_c = self._post(f"{self.cloud_url}/api/ingest/campaign", cdict)
+                            if ok_c is False:
+                                self.cloud_reachable = False
+                            elif ok_c is True:
+                                self.cloud_reachable = True
             else:
                 fev = self.fusion.evaluate_device_window(
                     device_key=win.device_key,
@@ -174,9 +233,38 @@ class LiveEdgePipeline:
         return emitted
 
 
+    def poll_and_tick(self, now_ts: Optional[float] = None, heartbeat_interval_s: float = 15.0) -> Dict[str, Any]:
+        """Poll cloud signed commands, enforce via CommandChannelReceiver, tick leases, and send heartbeat."""
+        now = float(now_ts if now_ts is not None else time.time())
+        enforced: List[Dict[str, Any]] = []
+        cmds = self._get(f"{self.cloud_url}/api/commands/pending")
+        if isinstance(cmds, list):
+            self.cloud_reachable = True
+            for cmd in cmds:
+                res = self.cmd_receiver.handle_command(cmd, now_ts=now)
+                enforced.append(res)
+                self._post(f"{self.cloud_url}/api/ingest/enforcement", res)
+        else:
+            self.cloud_reachable = False
+
+        lease_actions = self.cmd_receiver.tick_leases(now, cloud_reachable=self.cloud_reachable)
+        if self.cloud_reachable and (now - self._last_heartbeat_ts) >= heartbeat_interval_s:
+            hb = self.cmd_receiver.build_heartbeat(now_ts=now)
+            if self._post(f"{self.cloud_url}/api/ingest/heartbeat", hb):
+                self._last_heartbeat_ts = now
+
+        return {
+            "cloud_reachable": self.cloud_reachable,
+            "enforced": enforced,
+            "lease_actions": lease_actions,
+        }
+
+
 def run_pipeline() -> None:
-    print("Starting Stage 6 Live Edge-to-Cloud Pipeline...", flush=True)
+    print("Starting Stage 6 + B6b Live Edge-to-Cloud Closed-Loop Pipeline...", flush=True)
     pipe = LiveEdgePipeline()
+    poll_interval_s = float(os.environ.get("MQPILOT_POLL_INTERVAL_S", 2.0))
+    last_poll = 0.0
     while not os.path.exists(TAP_JSONL_PATH):
         time.sleep(1.0)
     with open(TAP_JSONL_PATH, "r", encoding="utf-8") as tf:
@@ -201,6 +289,10 @@ def run_pipeline() -> None:
                     pipe.process_tap_event(json.loads(tline))
                 except json.JSONDecodeError:
                     pass
+            now_m = time.monotonic()
+            if (now_m - last_poll) >= poll_interval_s:
+                last_poll = now_m
+                pipe.poll_and_tick()
             if not progressed:
                 time.sleep(0.1)
 
