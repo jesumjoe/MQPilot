@@ -153,6 +153,36 @@ class TestStageB3PreviewController(unittest.TestCase):
         self.assertFalse(dec.cap_violation)
         self.assertIn("p4_preview_guided", dec.reason)
 
+    def test_l2_l3_flow_teardown_blackout_and_reconnect_recovery(self) -> None:
+        events = [
+            {"ts": 1.0, "pkt_type": "PUBLISH", "topic": "devices/smart-plug-01/telemetry", "qos": 0, "retain": False, "payload_len": 80},
+            {"ts": 2.0, "pkt_type": "PUBLISH", "topic": "devices/smart-plug-01/override", "qos": 0, "retain": False, "payload_len": 80},
+            {"ts": 5.0, "pkt_type": "PUBLISH", "topic": "devices/smart-plug-01/telemetry", "qos": 0, "retain": False, "payload_len": 80},
+            {"ts": 9.0, "pkt_type": "PUBLISH", "topic": "devices/smart-plug-01/telemetry", "qos": 0, "retain": False, "payload_len": 80},
+            {"ts": 12.5, "pkt_type": "PUBLISH", "topic": "devices/smart-plug-01/telemetry", "qos": 0, "retain": False, "payload_len": 80},
+        ]
+        by_lvl = {v["level"]: v for v in self.engine.preview_all_levels("smart-plug-01", events)}
+        # At ts=2.0 off-contract publish tears down TCP flow for flow_teardown_reconnect_wall_s=9.08s (until 11.08s):
+        # ts=1.0 (pre-drop) and ts=12.5 (post-reconnect) survive; ts=5.0 and ts=9.0 are lost on broken flow.
+        self.assertEqual(by_lvl[2]["abnormal_messages_blocked"], 1)
+        self.assertEqual(by_lvl[2]["normal_messages_blocked"], 2)
+
+        # Explicit CONNECT at ts=6.0 recovers the flow early so ts=9.0 and ts=12.5 survive (only ts=5.0 lost)
+        events_with_connect = events + [{"ts": 6.0, "pkt_type": "CONNECT"}]
+        by_lvl_conn = {v["level"]: v for v in self.engine.preview_all_levels("smart-plug-01", events_with_connect)}
+        self.assertEqual(by_lvl_conn[2]["normal_messages_blocked"], 1)
+        self.assertFalse(contains_raw_payload({"preview_vector": list(by_lvl_conn.values())}))
+
+    def test_l2_l3_on_contract_traffic_triggers_zero_flow_teardown(self) -> None:
+        # Allowed telemetry only (e.g. publish flood): neither L2 nor L3 matches drop -> zero flow-teardown collateral
+        events = [
+            {"ts": float(i), "pkt_type": "PUBLISH", "topic": "devices/temp-sensor-01/telemetry", "qos": 0, "retain": False, "payload_len": 40}
+            for i in range(1, 15)
+        ]
+        by_lvl = {v["level"]: v for v in self.engine.preview_all_levels("temp-sensor-01", events)}
+        self.assertEqual(by_lvl[2]["normal_messages_blocked"], 0)
+        self.assertEqual(by_lvl[3]["normal_messages_blocked"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

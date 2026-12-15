@@ -7,5 +7,6 @@
   "l1_burst": 20,
   "rate_p99_margin": 2.0,
   "payload_ratio_margin": 4.0,
-  "payload_abs_min_bytes": 256
+  "payload_abs_min_bytes": 256,
+  "flow_teardown_reconnect_wall_s": 9.08
 }

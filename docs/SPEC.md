@@ -192,16 +192,19 @@ Hash-chain `containment_audit.jsonl` (each entry includes the hash of the previo
 
 | | |
 |---|---|
-| **Policies compared** | P0 static isolate-on-any-alert; P1 rate-limit-only; P2 signature-only drop; P3 adaptive without caps; P4 full system (preview-guided, evidence × criticality, capped). |
+| **Policies compared** | P0 static isolate-on-any-alert; P1 rate-limit-only; P2 signature-only drop; P3 adaptive without caps; P4 full system (preview-guided, evidence × criticality, capped); P5 capped evidence ladder without impact preview (Stage 7 step-by-step ladder + C2 evidence tiers + criticality caps, isolating C1 Impact Preview). |
 | **Main metric** | Criticality-weighted collateral score: legitimate messages blocked × class weight, plus downtime. Class weights are OPEN (Section 10). |
 | **Other metrics** | Detection latency, time-to-mitigate, false-alarm rate, verify-and-relax recovery time, number of cap violations (must be 0), edge CPU/RAM, NFQUEUE latency, rule-reload latency. |
-| **Experiments** | All 13 attacks plus `normal-sync` under every policy; cap-disabled ablation (what the door sensor would have suffered); false-containment experiment using the `normal-sync` storm; cloud-killed-mid-attack test. |
+| **Experiments** | All 13 attacks plus `normal-sync` under every policy (`P0`–`P5`); cap-disabled ablation (what the door sensor would have suffered); false-containment experiment using the `normal-sync` storm; cloud-killed-mid-attack test. |
 | **Reason** | The research question is only testable if disruption is measured against alternatives. |
 
 ### Hypotheses (write and freeze before touching test data)
 - H1: the preview predicts measured collateral within a stated error. Threshold set on dev data.
 - H2: with caps disabled, the adaptive policy causes measurable disruption to C1 or C2 devices that the capped system avoids.
-- H3: the full system has lower criticality-weighted collateral than P0 and P1 at equal or better detection.
+- H3: the full system (`P4`) achieves lower criticality-weighted collateral than `P0`, `P1`, and `P5` at equal or better detection and attack suppression (mutually exclusive evaluation rules to lock in `docs/stage9_prereg.md`):
+  - **PASS:** `P4` achieves strictly lower `collateral_score` than `P0`, `P1`, AND `P5` (`P4 < P0`, `P4 < P1`, `P4 < P5`) at equal or better detection and attack suppression (within `-2.0 pp` tolerance) with `0` cap violations.
+  - **PARTIAL:** Not `PASS`, `P4` has `0` cap violations and equal or better detection and attack suppression (within `-2.0 pp` tolerance) than `P0`, `P1`, and `P5`, AND `P4` achieves strictly lower `collateral_score` than `P0` (and either beats `P5` while `P1` only has lower collateral by failing to mitigate attacks, or beats `P1` while tying `P5`).
+  - **FAIL:** Neither `PASS` nor `PARTIAL` holds.
 
 *If a hypothesis fails, report it honestly. Add the preregistration file (for example `docs/stage9_prereg.md`) before running the test split, as in Stage 4B-2B.*
 

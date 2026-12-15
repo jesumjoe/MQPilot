@@ -69,7 +69,12 @@ def contains_raw_payload(obj: Any) -> bool:
 class TrustStateManager:
     """Manages per-device Trust Score (0-100), flag TTLs, 5-state machine, and admin release."""
 
-    def __init__(self, devices: Optional[List[Dict[str, str]]] = None, now_ts: Optional[float] = None) -> None:
+    def __init__(
+        self,
+        devices: Optional[List[Dict[str, str]]] = None,
+        now_ts: Optional[float] = None,
+        policy_cfg_path: Optional[str] = None,
+    ) -> None:
         self._lock = threading.Lock()
         self.devices = list(devices or LAB_DEVICES)
         t0 = float(now_ts if now_ts is not None else time.time())
@@ -97,6 +102,19 @@ class TrustStateManager:
         self.evidence_engine = _load_evidence_engine()
         self.preview_cfg = _load_detector_json("preview_config.json", {"suppression_threshold_pct": 80.0})
         self.lease_cfg = _load_detector_json("lease_config.json", {"lease_seconds": 180.0})
+        if policy_cfg_path is not None:
+            with open(policy_cfg_path, "r", encoding="utf-8") as pfh:
+                self.policy_cfg = json.load(pfh)
+        else:
+            self.policy_cfg = _load_detector_json(
+                "policy_config.json",
+                {
+                    "high_risk_conf_threshold": 0.70,
+                    "clean_windows_to_relax": 3,
+                    "min_dwell_s": 60.0,
+                    "hysteresis_cooldown_s": 30.0,
+                },
+            )
         self.campaigns: List[Dict[str, Any]] = []
         self.containment_audit: List[Dict[str, Any]] = []
         self.alerts: List[Dict[str, Any]] = []
@@ -484,13 +502,14 @@ class TrustStateManager:
         cur_lvl = LEVEL_TO_INT.get(str(rec.get("containment_level", "L0_OBSERVE")), 0)
         max_auto = int(rec.get("max_auto_level", 2))
         lease_s = float(os.environ.get("MQPILOT_LEASE_SECONDS", self.lease_cfg.get("lease_seconds", 180.0)))
-        min_dwell_s = float(os.environ.get("MQPILOT_MIN_DWELL_S", 60.0))
-        clean_to_relax = int(os.environ.get("MQPILOT_CLEAN_WINDOWS_TO_RELAX", 3))
-        hyst_s = float(os.environ.get("MQPILOT_HYSTERESIS_COOLDOWN_S", 30.0))
+        min_dwell_s = float(os.environ.get("MQPILOT_MIN_DWELL_S", self.policy_cfg.get("min_dwell_s", 60.0)))
+        clean_to_relax = int(os.environ.get("MQPILOT_CLEAN_WINDOWS_TO_RELAX", self.policy_cfg.get("clean_windows_to_relax", 3)))
+        hyst_s = float(os.environ.get("MQPILOT_HYSTERESIS_COOLDOWN_S", self.policy_cfg.get("hysteresis_cooldown_s", 30.0)))
+        conf_thresh = float(self.policy_cfg.get("high_risk_conf_threshold", 0.70))
 
         planes = list(evt.get("planes_triggered") or [])
         conf = float(evt.get("confidence", 0.0))
-        high_risk = is_campaign or (len(planes) > 0 and conf >= 0.70)
+        high_risk = is_campaign or (len(planes) > 0 and conf >= conf_thresh)
         preview_vec = list(evt.get("preview_vector") or [])
         if is_campaign and isinstance(evt.get("preview_vectors_by_device"), dict):
             preview_vec = list(evt["preview_vectors_by_device"].get(dev_id) or [])

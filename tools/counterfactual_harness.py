@@ -192,7 +192,7 @@ def _run_single_leg(
             "--out", tap_in_edge,
             "--log", f"/edge_sensor/logs/cf_tap_{tag}.log",
             "--pidfile", pidfile,
-            "--duration", f"{wall_dur + 3.0:.1f}",
+            "--duration", f"{max(360.0, wall_dur + 300.0):.1f}",
         ], check=True)
         time.sleep(1.0)
 
@@ -208,7 +208,7 @@ def _run_single_leg(
             "--only-attack-id", scenario_id,
             "--rebase-single-attack",
         ]
-        subprocess.run(sim_cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=max(30.0, wall_dur + 15.0))
+        subprocess.run(sim_cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=max(360.0, wall_dur + 300.0))
         time.sleep(1.0)
     finally:
         # Kill ONLY our temporary cf_tap.pid (never touch stack's main mqtt_tap.py)

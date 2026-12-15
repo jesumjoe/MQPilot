@@ -10,10 +10,10 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
-    from edge_sensor.detector.impact_preview import ImpactPreviewEngine
+    from edge_sensor.detector.impact_preview import ImpactPreviewEngine, PREVIEW_CFG_PATH, load_preview_config
     from edge_sensor.detector.evidence_policy import EvidencePolicyEngine
 except ImportError:
-    from detector.impact_preview import ImpactPreviewEngine
+    from detector.impact_preview import ImpactPreviewEngine, PREVIEW_CFG_PATH, load_preview_config
     from detector.evidence_policy import EvidencePolicyEngine
 
 GENESIS_HASH = "0" * 64
@@ -21,7 +21,18 @@ GENESIS_HASH = "0" * 64
 DYNAMIC_RULES_PATH = os.environ.get("DYNAMIC_RULES_PATH", "/edge_sensor/rules/dynamic.rules")
 RELOAD_SCRIPT_PATH = os.environ.get("RELOAD_SCRIPT_PATH", "/edge_sensor/tools/reload_rules.sh")
 CRITICALITY_CFG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "criticality_config.json")
+POLICY_CFG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "policy_config.json")
 CONTAINMENT_AUDIT_PATH = os.environ.get("CONTAINMENT_AUDIT_PATH", "/edge_sensor/logs/containment_audit.jsonl")
+
+
+def load_policy_config(path: Optional[str] = None) -> Dict[str, Any]:
+    cfg_path = path or POLICY_CFG_PATH
+    with open(cfg_path, "r", encoding="utf-8") as pf:
+        return json.load(pf)
+
+
+def _format_iptables_rate(rate_per_sec: Any) -> str:
+    return f"{max(1, int(round(float(rate_per_sec))))}/sec"
 
 LEVEL_NAMES = {
     0: "L0_OBSERVE",
@@ -66,23 +77,42 @@ class HybridRuleGenerator:
         device_profiles: Dict[str, Any],
         criticality_cfg: Optional[Dict[str, Any]] = None,
         sid_base: int = 1002000,
+        preview_cfg: Optional[Dict[str, Any]] = None,
+        policy_cfg: Optional[Dict[str, Any]] = None,
+        preview_cfg_path: Optional[str] = None,
+        policy_cfg_path: Optional[str] = None,
     ) -> None:
         self.device_profiles = dict(device_profiles)
-        self.crit_cfg = criticality_cfg or json.load(open(CRITICALITY_CFG_PATH, encoding="utf-8"))
+        if criticality_cfg is not None:
+            self.crit_cfg = criticality_cfg
+        else:
+            with open(CRITICALITY_CFG_PATH, "r", encoding="utf-8") as cf:
+                self.crit_cfg = json.load(cf)
+        self.preview_cfg = dict(preview_cfg) if preview_cfg is not None else load_preview_config(preview_cfg_path)
+        self.policy_cfg = dict(policy_cfg) if policy_cfg is not None else load_policy_config(policy_cfg_path)
         self.sid_base = int(sid_base)
 
     def get_cap(self, device_id: str) -> Tuple[str, int]:
         d = self.crit_cfg.get("devices", {}).get(device_id, {"criticality_class": "C1", "max_auto_level": 2})
         return str(d["criticality_class"]), int(d["max_auto_level"])
 
-    def build_l1_iptables_cmds(self, device_id: str, src_ip: str, enable: bool, rate: str = "10/sec", burst: int = 20) -> List[List[str]]:
+    def build_l1_iptables_cmds(
+        self,
+        device_id: str,
+        src_ip: str,
+        enable: bool,
+        rate: Optional[str] = None,
+        burst: Optional[int] = None,
+    ) -> List[List[str]]:
         """L1 Rate-cap: L3/L4 network packet throttle pre-NFQUEUE in FORWARD (NOT MQTT-message rate limiting)."""
+        eff_rate = rate if rate is not None else _format_iptables_rate(self.preview_cfg.get("l1_rate_per_sec", 10.0))
+        eff_burst = int(burst if burst is not None else self.preview_cfg.get("l1_burst", 20))
         chain = f"MQPILOT_L1_{_sanitize_chain_suffix(device_id)}"
         if enable:
             return [
                 ["iptables", "-N", chain],
                 ["iptables", "-F", chain],
-                ["iptables", "-A", chain, "-m", "hashlimit", "--hashlimit-name", chain, "--hashlimit-above", rate, "--hashlimit-burst", str(burst), "--hashlimit-mode", "srcip", "-j", "DROP"],
+                ["iptables", "-A", chain, "-m", "hashlimit", "--hashlimit-name", chain, "--hashlimit-above", eff_rate, "--hashlimit-burst", str(eff_burst), "--hashlimit-mode", "srcip", "-j", "DROP"],
                 ["iptables", "-A", chain, "-j", "RETURN"],
                 ["iptables", "-I", "FORWARD", "1", "-s", src_ip, "-j", chain],
             ]
@@ -92,13 +122,20 @@ class HybridRuleGenerator:
             ["iptables", "-X", chain],
         ]
 
-    def build_global_broker_cap_cmds(self, enable: bool, rate: str = "60/sec", burst: int = 100) -> List[List[str]]:
+    def build_global_broker_cap_cmds(
+        self,
+        enable: bool,
+        rate: Optional[str] = None,
+        burst: Optional[int] = None,
+    ) -> List[List[str]]:
+        eff_rate = rate if rate is not None else _format_iptables_rate(self.policy_cfg.get("global_broker_rate_per_sec", 60))
+        eff_burst = int(burst if burst is not None else self.policy_cfg.get("global_broker_burst", 100))
         chain = "MQPILOT_GLOBAL_CAP"
         if enable:
             return [
                 ["iptables", "-N", chain],
                 ["iptables", "-F", chain],
-                ["iptables", "-A", chain, "-p", "tcp", "--dport", "1883", "-m", "hashlimit", "--hashlimit-name", chain, "--hashlimit-above", rate, "--hashlimit-burst", str(burst), "-j", "DROP"],
+                ["iptables", "-A", chain, "-p", "tcp", "--dport", "1883", "-m", "hashlimit", "--hashlimit-name", chain, "--hashlimit-above", eff_rate, "--hashlimit-burst", str(eff_burst), "-j", "DROP"],
                 ["iptables", "-A", chain, "-j", "RETURN"],
                 ["iptables", "-I", "FORWARD", "1", "-p", "tcp", "--dport", "1883", "-j", chain],
             ]
@@ -186,25 +223,37 @@ class VerifyAndRelaxController:
         dynamic_rules_path: str = DYNAMIC_RULES_PATH,
         reload_script_path: str = RELOAD_SCRIPT_PATH,
         audit_path: str = CONTAINMENT_AUDIT_PATH,
-        min_dwell_s: float = 60.0,
-        clean_windows_to_relax: int = 3,
-        hysteresis_cooldown_s: float = 30.0,
-        min_reload_interval_s: float = 10.0,
+        min_dwell_s: Optional[float] = None,
+        clean_windows_to_relax: Optional[int] = None,
+        hysteresis_cooldown_s: Optional[float] = None,
+        min_reload_interval_s: Optional[float] = None,
         exec_fn: Optional[Callable[[List[str]], Tuple[int, str]]] = None,
         dry_run: bool = False,
         preview_cfg: Optional[Dict[str, Any]] = None,
         evidence_cfg: Optional[Dict[str, Any]] = None,
+        policy_cfg: Optional[Dict[str, Any]] = None,
+        preview_cfg_path: Optional[str] = None,
+        policy_cfg_path: Optional[str] = None,
     ) -> None:
-        self.rule_gen = HybridRuleGenerator(device_profiles, criticality_cfg)
-        self.preview_engine = ImpactPreviewEngine(device_profiles, preview_cfg=preview_cfg)
+        resolved_preview_cfg = dict(preview_cfg) if preview_cfg is not None else load_preview_config(preview_cfg_path)
+        resolved_policy_cfg = dict(policy_cfg) if policy_cfg is not None else load_policy_config(policy_cfg_path)
+        self.policy_cfg = resolved_policy_cfg
+        self.rule_gen = HybridRuleGenerator(
+            device_profiles,
+            criticality_cfg,
+            preview_cfg=resolved_preview_cfg,
+            policy_cfg=resolved_policy_cfg,
+        )
+        self.preview_engine = ImpactPreviewEngine(device_profiles, preview_cfg=resolved_preview_cfg)
         self.evidence_engine = EvidencePolicyEngine(policy_cfg=evidence_cfg)
         self.dynamic_rules_path = dynamic_rules_path
         self.reload_script_path = reload_script_path
         self.audit_path = audit_path
-        self.min_dwell_s = float(min_dwell_s)
-        self.clean_windows_to_relax = int(clean_windows_to_relax)
-        self.hysteresis_cooldown_s = float(hysteresis_cooldown_s)
-        self.min_reload_interval_s = float(min_reload_interval_s)
+        self.min_dwell_s = float(min_dwell_s if min_dwell_s is not None else resolved_policy_cfg.get("min_dwell_s", 60.0))
+        self.clean_windows_to_relax = int(clean_windows_to_relax if clean_windows_to_relax is not None else resolved_policy_cfg.get("clean_windows_to_relax", 3))
+        self.hysteresis_cooldown_s = float(hysteresis_cooldown_s if hysteresis_cooldown_s is not None else resolved_policy_cfg.get("hysteresis_cooldown_s", 30.0))
+        self.min_reload_interval_s = float(min_reload_interval_s if min_reload_interval_s is not None else resolved_policy_cfg.get("min_reload_interval_s", 10.0))
+        self.high_risk_conf_threshold = float(resolved_policy_cfg.get("high_risk_conf_threshold", 0.70))
         self.dry_run = bool(dry_run)
         self._exec = exec_fn or self._default_exec
         self._last_reload_wall: float = -1e9
@@ -384,7 +433,7 @@ class VerifyAndRelaxController:
         st = self.states[dev_id]
         planes = list(fev.get("planes_triggered", []))
         conf = float(fev.get("confidence", 0.0))
-        high_risk = len(planes) > 0 and conf >= 0.70
+        high_risk = len(planes) > 0 and conf >= self.high_risk_conf_threshold
         events = recent_events if recent_events is not None else fev.get("recent_events")
 
         if high_risk:

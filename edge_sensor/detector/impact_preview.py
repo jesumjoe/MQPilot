@@ -167,12 +167,15 @@ class ImpactPreviewEngine:
         device_id: str,
         level: int,
         classified: List[Tuple[Dict[str, Any], bool]],
+        connect_timestamps: Optional[List[float]] = None,
     ) -> Dict[str, Any]:
         """Simulate containment level L1-L4 aligned with HybridRuleGenerator."""
         prof = self.device_profiles.get(device_id, {})
         allowed = list(prof.get("allowed_topics", []))
         allowed_set = set(allowed)
         safe_topics = set(_safe_topics_for_l3(allowed))
+        teardown_wall_s = max(0.0, float(self.cfg.get("flow_teardown_reconnect_wall_s", 9.08)))
+        sorted_connects = sorted(float(t) for t in (connect_timestamps or []))
 
         total_normal = sum(1 for _, is_abn in classified if not is_abn)
         total_abnormal = sum(1 for _, is_abn in classified if is_abn)
@@ -212,35 +215,53 @@ class ImpactPreviewEngine:
             heartbeat_preserved = (hb_blocked < hb_seen) if hb_seen > 0 else True
             command_preserved = (cmd_blocked < cmd_seen) if cmd_seen > 0 else True
 
-        elif level == 2:
+        elif level in (2, 3):
+            # L2/L3 use Suricata `drop mqtt` on established flows; a matched drop tears down
+            # the persistent TCP connection until the device reconnects (explicit CONNECT or
+            # empirical reconnect blackout delay `flow_teardown_reconnect_wall_s`).
+            teardown_until: Optional[float] = None
+            last_drop_ts: Optional[float] = None
+            c_idx = 0
             for ev, is_abn in classified:
-                blocked = False
-                if ev["pkt_type"] in ("PUBLISH", "SUBSCRIBE"):
-                    if not allowed_set or ev["topic"] not in allowed_set:
-                        blocked = True
-                if blocked:
-                    if is_abn:
-                        abnormal_blocked += 1
-                    else:
-                        normal_blocked += 1
-            heartbeat_preserved = bool(allowed_set)
-            command_preserved = bool(allowed_set)
+                ts = float(ev["ts"])
+                while c_idx < len(sorted_connects) and sorted_connects[c_idx] <= ts:
+                    if last_drop_ts is not None and sorted_connects[c_idx] > last_drop_ts:
+                        teardown_until = None
+                    c_idx += 1
 
-        elif level == 3:
-            for ev, is_abn in classified:
-                blocked = False
-                if ev["pkt_type"] == "SUBSCRIBE":
+                if teardown_until is not None and ts <= teardown_until:
                     blocked = True
-                elif ev["pkt_type"] == "PUBLISH":
-                    if not safe_topics or ev["topic"] not in safe_topics:
-                        blocked = True
+                else:
+                    teardown_until = None
+                    if level == 2:
+                        blocked = (
+                            ev["pkt_type"] in ("PUBLISH", "SUBSCRIBE")
+                            and (not allowed_set or ev["topic"] not in allowed_set)
+                        )
+                    else:
+                        blocked = (
+                            ev["pkt_type"] == "SUBSCRIBE"
+                            or (
+                                ev["pkt_type"] == "PUBLISH"
+                                and (not safe_topics or ev["topic"] not in safe_topics)
+                            )
+                        )
+                    if blocked and teardown_wall_s > 0.0:
+                        last_drop_ts = ts
+                        teardown_until = ts + teardown_wall_s
+
                 if blocked:
                     if is_abn:
                         abnormal_blocked += 1
                     else:
                         normal_blocked += 1
-            heartbeat_preserved = bool(safe_topics)
-            command_preserved = any(any(k in t for k in COMMAND_KEYWORDS) for t in safe_topics)
+
+            if level == 2:
+                heartbeat_preserved = bool(allowed_set)
+                command_preserved = bool(allowed_set)
+            else:
+                heartbeat_preserved = bool(safe_topics)
+                command_preserved = any(any(k in t for k in COMMAND_KEYWORDS) for t in safe_topics)
 
         else:  # level == 4
             normal_blocked = total_normal
@@ -274,8 +295,12 @@ class ImpactPreviewEngine:
             if ne is not None:
                 norm_events.append(ne)
         norm_events.sort(key=lambda e: e["ts"])
+        connect_ts = [e["ts"] for e in norm_events if e["pkt_type"] == "CONNECT"]
         classified = self._classify_events_from_profile(device_id, norm_events, time_scale=time_scale)
-        return [self._simulate_level(device_id, lvl, classified) for lvl in (1, 2, 3, 4)]
+        return [
+            self._simulate_level(device_id, lvl, classified, connect_timestamps=connect_ts)
+            for lvl in (1, 2, 3, 4)
+        ]
 
     def select_level(
         self,

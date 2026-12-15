@@ -7,5 +7,7 @@
     "C3": 1.0
   },
   "downtime_weight_per_s": 1.0,
+  "admin_release_delay_s": 300.0,
+  "h3_suppression_tolerance_pp": 2.0,
   "formula": "sum_device(class_weight * (legit_msgs_blocked + downtime_weight_per_s * downtime_s))"
 }

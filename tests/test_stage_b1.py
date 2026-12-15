@@ -14,7 +14,7 @@ from tools.eval_policies import build_all_policies
 class TestStageB1BaselinesAndMetrics(unittest.TestCase):
     def test_all_five_policies_distinct_rules_and_caps(self) -> None:
         pols = build_all_policies()
-        self.assertEqual(set(pols.keys()), {"P0", "P1", "P2", "P3", "P4"})
+        self.assertEqual(set(pols.keys()), {"P0", "P1", "P2", "P3", "P4", "P5"})
 
         ml_only = {"planes_triggered": ["ml_behavioral"], "confidence": 0.85}
         sig_only = {"planes_triggered": ["signature"], "confidence": 0.90}
