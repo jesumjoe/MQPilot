@@ -1,40 +1,47 @@
-# Stage 9 Evaluation Pre-Registration (`docs/stage9_prereg.md`)
+# Stage 9 Evaluation Pre-Registration (`prereg-freeze`)
 
-**Date:** 2026-12-13
-**Status:** PRE-REGISTERED (written strictly BEFORE any Step B7 test-split evaluation)
+- **Date:** 2026-12-15
+- **Branch:** `spec-impl`
+- **Status:** FROZEN BEFORE ANY TEST-SPLIT ACCESS IN PHASE 1
 
-## 1. Scope & Test-Split Discipline
-- **No test-split access:** `test` and `test_attack` runs have NOT been inspected or used for any containment policy parameter, preview threshold, or evidence-tier threshold.
-- **Frozen items untouched:** Model M2 (`models/v1.0/`), 19-feature Schema v1.0, native windows (`60s`, `120s`, `300s`), 7 permanent Suricata rules, fail-open (`--queue-bypass`), FR9, `TIPGuard`, and `criticality_config.json` caps (`C1: L2`, `C2: L3`, `C3: L4`).
+## 1. Frozen Config Hash Set (5 Policy/Eval Configs)
+- `edge_sensor/detector/preview_config.json`: `a2c18d2080b086b21b20fd9523f064e23cc6aa448e3a14b618f43228c9009618`
+- `edge_sensor/detector/evidence_policy_config.json`: `7fa5ce642d60f26c66b0475550f31b6734b3bf44c4da016e342146e3f5315359`
+- `edge_sensor/detector/lease_config.json`: `7a0af4860144c15c59348f30786f922edd7b7536aa06822812463fff481d54bc`
+- `edge_sensor/detector/policy_config.json`: `dd0c424f875eb8367447016d8ec989836128613958e9bb4b14528bd1259654d3`
+- `tools/eval_config.json`: `43260e00932a0129e04ae7f9d55124ddf104f01f79dfbde5b81714c03a9aa26a`
 
-## 2. Policies Compared (`tools/eval_policies.py`)
-- **P0 (`P0_static_isolate`):** Static isolate-on-any-alert (`L4` on any triggered plane, uncapped).
-- **P1 (`P1_rate_limit_only`):** Rate-limit-only (`L1` on any triggered plane, never exceeds `L1`).
-- **P2 (`P2_signature_only_drop`):** Signature-only drop (`L4` strictly when the Suricata `signature` plane triggers; `L0` otherwise).
-- **P3 (`P3_adaptive_uncapped`):** Adaptive verify-and-relax controller with criticality caps disabled (cap-disabled ablation).
-- **P4 (`P4_full_system`):** Full MQPilot system (impact-preview-guided [Step B3], evidence × criticality [Step B4], strictly criticality-capped with `0` cap violations).
+## 2. Frozen Stage 6 Trust-Engine Constants & Deviation Record
+All constants remain unmodified in `cloud_tier/api/trust_engine.py`:
+- `RECOVERY_INTERVAL_S = 21600.0` s (+1 trust per 6h clean behaviour), `DEFAULT_FLAG_TTL_S = 1800.0` s.
+- 5-state machine (`_compute_state`): `<20` or flag `>=20` -> `Critical` (`admin_locked=True`); `<45` -> `Contained` (`admin_locked=True`); `<70` or flag `>=10` -> `Suspicious`; `<85` or `len(flags)>0` -> `Observed`; else `Normal`.
+- Deductions: canary/identity `-20`, `CAMPAIGN_COORDINATED` `-20`, `posture_cve` `-15`, multi-plane (`>=2`) or `ml_behavioral`/`contract`/`unregistered_client` `-10`, other single-plane `-5`.
+- Command validity window: `validity_s = 60.0` s.
+- **Stage 6 `admin_release` deviation (commit `089141c`, preserved):** releasing an `admin_locked` device to `"Normal"` sets `trust_score = max(rec["trust_score"], 85)` and does not record a pre-release history entry.
 
-## 3. Primary & Secondary Metrics (`tools/eval_metrics.py`, `tools/eval_config.json`)
-- **Primary metric — Criticality-weighted collateral score (OPEN #3, decided 2026-12-13):**
-  - Configurable defaults in `tools/eval_config.json`: `C1 = 5.0`, `C2 = 2.0`, `C3 = 1.0`, `downtime_weight_per_s = 1.0`.
-  - `collateral_score = sum_device(class_weight * (legit_msgs_blocked + downtime_weight_per_s * downtime_s))`
-  - Both weighted components (`weighted_msg_loss`, `weighted_downtime`) and unweighted totals (`unweighted_legit_msgs_blocked`, `unweighted_downtime_s`) are reported separately.
-- **Secondary metrics:** Detection latency (s), time-to-mitigate (s), false-alarm rate (FA/device-hour), verify-and-relax recovery time (s), number of criticality-cap violations (must be `0` for P4), edge CPU/RAM, NFQUEUE forwarding latency (ms), and Suricata rule-reload latency (ms).
+## 3. Uniform `admin_locked` Evaluation Rule & Replay vs Live Scope
+- **Uniform `admin_locked` delay:** `admin_release_delay_s = 300.0` s after the attack window ends, applied identically across all policies `P0`–`P5` in trace-replay and collateral scoring.
+- **Trace-replay (Exp 1, Exp 3, Exp 4):** Deterministic offline replay over `data/runs/test_*` (`ground_truth.jsonl` used strictly for post-hoc scoring, never policy inputs) across all 13 attacks + `normal-sync`.
+- **Live Docker execution (Exp 2, Exp 2b, Exp 5):** Real Suricata/iptables/MQTT stack (`Exp 2`: `detector.main` isolated during controlled `L0–L4` counterfactual legs; `Exp 2b`: full Option 1 live closed loop `P4` vs matching single-attack trace-replay; `Exp 5`: `docker compose stop cloud_tier` mid-attack autonomy + telemetry).
 
-## 4. Hypotheses (Frozen Before Test Data)
-- **H1:** The impact preview (Step B3) predicts measured counterfactual collateral (Step B2) within a stated error threshold. *(Numeric error threshold to be locked on **dev data only** after Steps B2+B3, strictly before Step B7 test evaluation.)*
-- **H2:** With criticality caps disabled (`P3`), the adaptive policy causes measurable collateral disruption to C1 (`door-sensor-01`) or C2 (`camera-01`, `smart-switch-01`) devices that the capped system (`P4`) avoids (`0` cap violations).
-- **H3:** The full system (`P4`) achieves lower criticality-weighted collateral score than `P0` (static isolate) and `P1` (rate-limit-only) at equal or better attack mitigation.
+## 4. Frozen Dev `Naive_LevelMean` Baseline (Exp 2 / H1)
+Computed strictly from dev sweeps `data/dev_sweep_9201..9203.json` and `9205..9209.json` (`n=8` per level, never refitted on test data):
+- `L1 = 0.3750`, `L2 = 3.6250`, `L3 = 9.7500`, `L4 = 20.8750`.
 
-*(Any failed hypothesis will be reported honestly without post-hoc re-tuning.)*
-
-## 5. Pending Dev-Only Thresholds (To Be Locked Before Step B7)
-- **OPEN #1:** Suppression threshold `X%` in C1 (Step B3) — to be selected on dev data only.
-- **OPEN #2:** Evidence tier thresholds `E1/E2/E3` in C2 (Step B4) — to be tuned on dev data only.
-- **H1 error threshold:** Preview vs measured collateral error tolerance — to be locked on dev data only after Steps B2+B3.
-
-## 6. Planned Stage 9 Experiment Matrix (Step B7)
-1. All 13 labelled attacks + benign `normal-sync` under every policy (`P0`–`P4`).
-2. Cap-disabled ablation (`P3` vs `P4` on C1 `door-sensor-01` and C2 devices).
-3. False-containment experiment using the benign `normal-sync` reconnect storm.
-4. Cloud-killed-mid-attack autonomy test (verifying Section 4.4 hold-then-step-down and `admin_locked` persistence).
+## 5. Mutually Exclusive Hypotheses (H1, H2, H3)
+- **H1 (Impact Preview Accuracy — Live Exp 2):**
+  - **PASS:** `overall MAE <= 15.0` legit messages per 120s window AND preview MAE is at least `15%` lower than `min(MAE(Naive_Zero), MAE(Naive_LevelMean))`.
+  - **PARTIAL:** `overall MAE <= 15.0` AND preview MAE is strictly lower than `min(MAE(Naive_Zero), MAE(Naive_LevelMean))` (`> 0%` and `< 15%` reduction).
+  - **FAIL:** Neither `PASS` nor `PARTIAL` holds (`overall MAE > 15.0` or preview MAE `>= min(MAE(Naive_Zero), MAE(Naive_LevelMean))`).
+  - Secondary analysis (not a verdict input): `MAE` excluding `L2`/`L3`. Report `MAE`, `RMSE`, `mean_rel_err`, and 95% bootstrap CIs (2,000 resamples) overall, per level (`L1–L4`), per class (`C1/C2/C3`), and per attack, stating `n` and the small-sample limitation.
+- **H2 (Criticality Cap Protection — Trace-Replay Exp 3 `P3` vs `P4`):**
+  - Mandatory invariant: `P4 cap_violations == 0`.
+  - **PASS:** Invariant holds (`P4 cap_violations == 0`) AND `P3_C1C2_collateral > P4_C1C2_collateral` with `P3` C1/C2 cap violations `> 0`.
+  - **PARTIAL:** Invariant holds (`P4 cap_violations == 0`) AND `P3` C1/C2 cap violations `> 0`, but `P3_C1C2_collateral == P4_C1C2_collateral`.
+  - **FAIL:** Neither `PASS` nor `PARTIAL` holds.
+- **H3 (Full System vs Baselines — Trace-Replay Exp 1 `P4` vs `P0`, `P1`, `P5`):**
+  - Mitigation tolerances: `detected_attacks(P4) >= detected_attacks(b)` (`0` tolerance, out of 13) and `attack_suppression_pct(P4) >= attack_suppression_pct(b) - 2.0 pp`.
+  - **PASS:** `P4` has `0` cap violations, satisfies mitigation tolerances vs `P0`, `P1`, `P5`, AND `collateral(P4) < collateral(P0)`, `collateral(P4) < collateral(P1)`, and `collateral(P4) < collateral(P5)`.
+  - **PARTIAL:** Not `PASS`, `P4` has `0` cap violations, satisfies mitigation tolerances vs `P0`, `P1`, `P5`, AND `collateral(P4) < collateral(P0)` AND `((collateral(P4) < collateral(P5) and attack_suppression_pct(P4) > attack_suppression_pct(P1) + 2.0) or (collateral(P4) < collateral(P1) and collateral(P4) <= collateral(P5)))`.
+  - **FAIL:** Neither `PASS` nor `PARTIAL` holds.
+  - Reported under BOTH `tools/eval_config.json` weights (`C1=5.0, C2=2.0, C3=1.0`, `downtime_weight_per_s=1.0`) and equal weights (`C1=1.0, C2=1.0, C3=1.0`, `downtime_weight_per_s=1.0`).
