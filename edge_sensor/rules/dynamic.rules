@@ -1,1 +1,2 @@
-# empty
+drop mqtt 172.28.10.13 any -> $MQTT_BROKER $MQTT_PORTS (msg:"MQPILOT L3 camera-01 safe-mode restrict PUBLISH"; flow:established,to_server; mqtt.publish.topic; pcre:!"/^(?:devices\/camera-01\/metadata)$/"; sid:1002000; rev:1;)
+drop mqtt 172.28.10.13 any -> $MQTT_BROKER $MQTT_PORTS (msg:"MQPILOT L3 camera-01 safe-mode drop SUBSCRIBE"; flow:established,to_server; mqtt.type:SUBSCRIBE; sid:1002001; rev:1;)
