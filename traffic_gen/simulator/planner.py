@@ -439,39 +439,80 @@ def build_attack_actions(
         pub_topic = params.get("publish_topic", "mqpilot/canary/secrets")
         payload = params.get("payload", '{"probe":"canary_enum"}')
         qos = int(params.get("qos", 1))
-        out.append(
-            ScheduledAction(
-                sim_offset_s=round(w_start + 0.2, 4),
-                action="subscribe",
-                device_id=device_id,
-                client_id=client_id,
-                src_ip=src_ip,
-                label="attack",
-                window_start_s=w_start,
-                window_end_s=w_end,
-                topic=sub_topic,
-                qos=qos,
-                attack_id=atk_id,
-                attack_type=atk_type,
+        rep_iv = params.get("repeat_interval_s")
+        if rep_iv is None:
+            out.append(
+                ScheduledAction(
+                    sim_offset_s=round(w_start + 0.2, 4),
+                    action="subscribe",
+                    device_id=device_id,
+                    client_id=client_id,
+                    src_ip=src_ip,
+                    label="attack",
+                    window_start_s=w_start,
+                    window_end_s=w_end,
+                    topic=sub_topic,
+                    qos=qos,
+                    attack_id=atk_id,
+                    attack_type=atk_type,
+                )
             )
-        )
-        out.append(mk_pub(min(w_end - 0.1, w_start + 1.2), pub_topic, payload, qos=qos))
+            out.append(mk_pub(min(w_end - 0.1, w_start + 1.2), pub_topic, payload, qos=qos))
+        else:
+            t = w_start + 0.2
+            step_s = max(5.0, float(rep_iv))
+            while t < w_end - 1.5:
+                out.append(
+                    ScheduledAction(
+                        sim_offset_s=round(t, 4),
+                        action="subscribe",
+                        device_id=device_id,
+                        client_id=client_id,
+                        src_ip=src_ip,
+                        label="attack",
+                        window_start_s=w_start,
+                        window_end_s=w_end,
+                        topic=sub_topic,
+                        qos=qos,
+                        attack_id=atk_id,
+                        attack_type=atk_type,
+                    )
+                )
+                out.append(mk_pub(min(w_end - 0.1, t + 1.0), pub_topic, payload, qos=qos))
+                t += step_s
 
     elif atk_type == "qos_retain_abuse":
         topics = params.get("topics", [f"devices/{device_id}/override"])
         qos = int(params.get("qos", 2))
         retain = bool(params.get("retain", True))
         p_bytes = int(params.get("payload_bytes", 512))
-        t = w_start + 0.2
-        for idx, tp in enumerate(topics):
-            payload = _fit_json_bytes(
-                {"override": "FORCE_ON", "idx": idx, "ts": int(sim_base_epoch + t)},
-                p_bytes,
-                p_bytes,
-                rng,
-            )
-            out.append(mk_pub(min(w_end - 0.2, t), tp, payload, qos=qos, retain=retain))
-            t += 0.8
+        rep_iv = params.get("repeat_interval_s")
+        if rep_iv is None:
+            t = w_start + 0.2
+            for idx, tp in enumerate(topics):
+                payload = _fit_json_bytes(
+                    {"override": "FORCE_ON", "idx": idx, "ts": int(sim_base_epoch + t)},
+                    p_bytes,
+                    p_bytes,
+                    rng,
+                )
+                out.append(mk_pub(min(w_end - 0.2, t), tp, payload, qos=qos, retain=retain))
+                t += 0.8
+        else:
+            t_base = w_start + 0.2
+            step_s = max(5.0, float(rep_iv))
+            while t_base < w_end - 2.5:
+                t = t_base
+                for idx, tp in enumerate(topics):
+                    payload = _fit_json_bytes(
+                        {"override": "FORCE_ON", "idx": idx, "ts": int(sim_base_epoch + t)},
+                        p_bytes,
+                        p_bytes,
+                        rng,
+                    )
+                    out.append(mk_pub(min(w_end - 0.2, t), tp, payload, qos=qos, retain=retain))
+                    t += 0.8
+                t_base += step_s
         if params.get("cleanup_retained_on_exit", True):
             for idx, tp in enumerate(topics):
                 out.append(
@@ -558,50 +599,60 @@ def build_attack_actions(
         eav_target = params.get("eavesdrop_target_device", "camera-01")
         eav_topic = params.get("eavesdrop_topic", "devices/camera-01/metadata")
         qos = int(params.get("qos", 1))
-        out.append(
-            ScheduledAction(
-                sim_offset_s=round(w_start + 0.3, 4),
-                action="publish",
-                device_id=device_id,
-                client_id=client_id,
-                src_ip=src_ip,
-                label="attack",
-                window_start_s=w_start,
-                window_end_s=w_end,
-                topic=cmd_topic,
-                payload=cmd_payload,
-                qos=qos,
-                retain=False,
-                attack_id=atk_id,
-                attack_type=atk_type,
-                extra={
-                    "source_device": device_id,
-                    "target_device": cmd_target,
-                    "operation": "cross_topic_command_publish",
-                },
+        rep_iv = params.get("repeat_interval_s")
+        times = [w_start + 0.3]
+        if rep_iv is not None:
+            times = []
+            t = w_start + 0.3
+            step_s = max(5.0, float(rep_iv))
+            while t < w_end - 2.0:
+                times.append(t)
+                t += step_s
+        for t_cur in times:
+            out.append(
+                ScheduledAction(
+                    sim_offset_s=round(t_cur, 4),
+                    action="publish",
+                    device_id=device_id,
+                    client_id=client_id,
+                    src_ip=src_ip,
+                    label="attack",
+                    window_start_s=w_start,
+                    window_end_s=w_end,
+                    topic=cmd_topic,
+                    payload=cmd_payload,
+                    qos=qos,
+                    retain=False,
+                    attack_id=atk_id,
+                    attack_type=atk_type,
+                    extra={
+                        "source_device": device_id,
+                        "target_device": cmd_target,
+                        "operation": "cross_topic_command_publish",
+                    },
+                )
             )
-        )
-        out.append(
-            ScheduledAction(
-                sim_offset_s=round(min(w_end - 0.2, w_start + 1.5), 4),
-                action="subscribe",
-                device_id=device_id,
-                client_id=client_id,
-                src_ip=src_ip,
-                label="attack",
-                window_start_s=w_start,
-                window_end_s=w_end,
-                topic=eav_topic,
-                qos=qos,
-                attack_id=atk_id,
-                attack_type=atk_type,
-                extra={
-                    "source_device": device_id,
-                    "target_device": eav_target,
-                    "operation": "eavesdrop_subscribe",
-                },
+            out.append(
+                ScheduledAction(
+                    sim_offset_s=round(min(w_end - 0.2, t_cur + 1.2), 4),
+                    action="subscribe",
+                    device_id=device_id,
+                    client_id=client_id,
+                    src_ip=src_ip,
+                    label="attack",
+                    window_start_s=w_start,
+                    window_end_s=w_end,
+                    topic=eav_topic,
+                    qos=qos,
+                    attack_id=atk_id,
+                    attack_type=atk_type,
+                    extra={
+                        "source_device": device_id,
+                        "target_device": eav_target,
+                        "operation": "eavesdrop_subscribe",
+                    },
+                )
             )
-        )
 
     return out
 

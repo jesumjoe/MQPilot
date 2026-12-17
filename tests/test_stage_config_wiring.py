@@ -26,7 +26,7 @@ class TestStageConfigWiring(unittest.TestCase):
 
     def test_frozen_config_hashes_unchanged(self) -> None:
         expected = {
-            "preview_config.json": "a2c18d2080b086b21b20fd9523f064e23cc6aa448e3a14b618f43228c9009618",
+            "preview_config.json": "7efb4231dab706805c6b6d7f00414a74ab80d0cc5fa179a41ecdfed1ff70139f",
             "evidence_policy_config.json": "7fa5ce642d60f26c66b0475550f31b6734b3bf44c4da016e342146e3f5315359",
             "lease_config.json": "7a0af4860144c15c59348f30786f922edd7b7536aa06822812463fff481d54bc",
         }

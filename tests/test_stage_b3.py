@@ -183,6 +183,20 @@ class TestStageB3PreviewController(unittest.TestCase):
         self.assertEqual(by_lvl[2]["normal_messages_blocked"], 0)
         self.assertEqual(by_lvl[3]["normal_messages_blocked"], 0)
 
+    def test_dup_deduplication_and_per_device_teardown_wall_s(self) -> None:
+        # 2 normal events + 1 dup=True QoS-1 retransmission -> only 2 normal messages counted
+        events = [
+            {"ts": 1.0, "pkt_type": "PUBLISH", "topic": "devices/camera-01/metadata", "qos": 1, "retain": False, "dup": False, "payload_len": 2000},
+            {"ts": 1.1, "pkt_type": "PUBLISH", "topic": "devices/camera-01/metadata", "qos": 1, "retain": False, "dup": True, "payload_len": 2000},
+            {"ts": 2.0, "pkt_type": "PUBLISH", "topic": "devices/camera-01/diag_sync_chunk/01", "qos": 0, "retain": False, "dup": False, "payload_len": 96},
+            {"ts": 3.5, "pkt_type": "PUBLISH", "topic": "devices/camera-01/metadata", "qos": 1, "retain": False, "dup": False, "payload_len": 2000},
+            {"ts": 5.0, "pkt_type": "PUBLISH", "topic": "devices/camera-01/metadata", "qos": 1, "retain": False, "dup": False, "payload_len": 2000},
+        ]
+        # camera-01 has per-device teardown = 2.07s (2.0 + 2.07 = 4.07s): ts=3.5 blocked, ts=5.0 recovered!
+        by_cam = {v["level"]: v for v in self.engine.preview_all_levels("camera-01", events)}
+        self.assertEqual(by_cam[2]["normal_messages_total"], 3)
+        self.assertEqual(by_cam[2]["normal_messages_blocked"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

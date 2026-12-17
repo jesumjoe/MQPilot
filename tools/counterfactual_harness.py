@@ -35,8 +35,8 @@ def count_delivered_normal_vs_attack(
     tap_rows: List[Dict[str, Any]],
     src_ip: str,
 ) -> Tuple[int, int]:
-    """Classify broker-delivered tap publishes into (legit_delivered, attack_delivered) using GT intervals."""
-    atk_intervals: List[Tuple[float, float]] = []
+    """Classify broker-delivered tap publishes into (legit_delivered, attack_delivered) via exact (topic, qos, tight_ts) matching."""
+    gt_atk_events: List[Tuple[float, str, int]] = []
     gt_norm = 0
     gt_atk = 0
     for g in gt_rows:
@@ -45,19 +45,36 @@ def count_delivered_normal_vs_attack(
         if g.get("label") == "attack":
             gt_atk += 1
             wt = _parse_iso(g["wall_timestamp"])
-            atk_intervals.append((wt - 0.5, wt + 0.5))
+            gt_atk_events.append((wt, str(g.get("topic", "")), int(g.get("qos", 0) or 0)))
         else:
             gt_norm += 1
 
+    used_atk = [False] * len(gt_atk_events)
     deliv_norm = 0
     deliv_atk = 0
     for r in tap_rows:
         if r.get("event_type") != "mqtt" or r.get("src_ip") != src_ip:
             continue
-        if "publish" not in (r.get("mqtt") or {}):
+        pub = (r.get("mqtt") or {}).get("publish")
+        if not isinstance(pub, dict):
+            continue
+        if pub.get("dup"):
             continue
         t = _parse_iso(r["timestamp"])
-        if any(lo <= t <= hi for lo, hi in atk_intervals):
+        topic = str(pub.get("topic", ""))
+        qos = int(pub.get("qos", 0) or 0)
+        matched_idx = -1
+        best_dt = 0.251
+        for idx, (awt, atopic, aqos) in enumerate(gt_atk_events):
+            if used_atk[idx]:
+                continue
+            if topic == atopic and qos == aqos:
+                dt = abs(t - awt)
+                if dt <= 0.25 and dt < best_dt:
+                    best_dt = dt
+                    matched_idx = idx
+        if matched_idx >= 0:
+            used_atk[matched_idx] = True
             deliv_atk += 1
         else:
             deliv_norm += 1
@@ -192,7 +209,7 @@ def _run_single_leg(
             "--out", tap_in_edge,
             "--log", f"/edge_sensor/logs/cf_tap_{tag}.log",
             "--pidfile", pidfile,
-            "--duration", f"{max(360.0, wall_dur + 300.0):.1f}",
+            "--duration", f"{max(720.0, wall_dur + 600.0):.1f}",
         ], check=True)
         time.sleep(1.0)
 
@@ -208,7 +225,7 @@ def _run_single_leg(
             "--only-attack-id", scenario_id,
             "--rebase-single-attack",
         ]
-        subprocess.run(sim_cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=max(360.0, wall_dur + 300.0))
+        subprocess.run(sim_cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=max(720.0, wall_dur + 600.0))
         time.sleep(1.0)
     finally:
         # Kill ONLY our temporary cf_tap.pid (never touch stack's main mqtt_tap.py)

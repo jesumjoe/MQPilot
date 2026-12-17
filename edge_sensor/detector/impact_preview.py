@@ -57,6 +57,7 @@ def normalize_header_event(raw: Dict[str, Any], idx: int = 0) -> Optional[Dict[s
                 "topic": str(pub.get("topic", "")),
                 "qos": int(pub.get("qos", 0) or 0),
                 "retain": bool(pub.get("retain", False)),
+                "dup": bool(pub.get("dup", False)),
                 "payload_len": int(pub.get("payload_len", pub.get("length", 0)) or 0),
             }
         if "subscribe" in mqtt and isinstance(mqtt["subscribe"], dict):
@@ -83,6 +84,7 @@ def normalize_header_event(raw: Dict[str, Any], idx: int = 0) -> Optional[Dict[s
         "topic": str(raw.get("topic", "")),
         "qos": int(raw.get("qos", 0) or 0),
         "retain": bool(raw.get("retain", False)),
+        "dup": bool(raw.get("dup", False)),
         "payload_len": int(raw.get("payload_len", 0) or 0),
     }
 
@@ -137,6 +139,9 @@ class ImpactPreviewEngine:
             if ptype not in ("PUBLISH", "SUBSCRIBE"):
                 # Exclude CONNECT/PINGREQ/DISCONNECT control frames from application message counts
                 continue
+            if ptype == "PUBLISH" and ev.get("dup"):
+                # Deduplicate QoS-1 retransmissions (not new application messages)
+                continue
             topic = ev["topic"]
             qos = ev["qos"]
             retain = ev["retain"]
@@ -174,7 +179,11 @@ class ImpactPreviewEngine:
         allowed = list(prof.get("allowed_topics", []))
         allowed_set = set(allowed)
         safe_topics = set(_safe_topics_for_l3(allowed))
-        teardown_wall_s = max(0.0, float(self.cfg.get("flow_teardown_reconnect_wall_s", 9.08)))
+        by_dev_td = self.cfg.get("flow_teardown_reconnect_wall_s_by_device") or {}
+        teardown_wall_s = max(
+            0.0,
+            float(by_dev_td.get(device_id, self.cfg.get("flow_teardown_reconnect_wall_s", 9.08))),
+        )
         sorted_connects = sorted(float(t) for t in (connect_timestamps or []))
 
         total_normal = sum(1 for _, is_abn in classified if not is_abn)

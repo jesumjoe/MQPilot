@@ -229,6 +229,46 @@ class P5CappedEvidenceLadder(ContainmentPolicy):
         return PolicyDecision(self.policy_id, device_id, min(cap, current_level), False, False, "hold")
 
 
+class P4Uncapped(P4FullSystem):
+    """P4_uncapped: Identical preview (X=80%) and C2 evidence tiers as P4FullSystem, with criticality caps disabled."""
+
+    policy_id = "P4_uncapped"
+
+    def select_level(self, device_id, fused_event, current_level=0, clean_streak=0, preview_selector=None, evidence_tier_cap=None) -> PolicyDecision:
+        planes = fused_event.get("planes_triggered", [])
+        conf = float(fused_event.get("confidence", 0.0))
+        true_cap = self.get_cap(device_id)
+        if planes and conf >= self.high_risk_conf_threshold:
+            if evidence_tier_cap is not None:
+                ev_cap = int(evidence_tier_cap(fused_event, 4))
+                ev_tier = "CUSTOM"
+            else:
+                ev_dec = self.evidence_engine.evaluate(fused_event, 4)
+                ev_cap = int(ev_dec["effective_max_level"])
+                ev_tier = str(ev_dec["evidence_tier"])
+            hard_limit = min(4, ev_cap)
+            if hard_limit <= 0:
+                return PolicyDecision(self.policy_id, device_id, current_level, False, current_level > true_cap, f"p4u_evidence_{ev_tier}_no_escalate")
+            if preview_selector is not None:
+                proposed = int(preview_selector(device_id, fused_event, hard_limit))
+                reason = f"p4u_custom_preview_selector({ev_tier})"
+            else:
+                pdec = self.preview_engine.select_level(
+                    device_id,
+                    hard_limit,
+                    recent_events=fused_event.get("recent_events"),
+                    current_level=current_level,
+                )
+                proposed = int(pdec["chosen_level"])
+                reason = f"p4u_preview_guided({ev_tier}):{pdec['selection_reason']}"
+            bounded = min(hard_limit, max(0, proposed))
+            return PolicyDecision(self.policy_id, device_id, bounded, False, bounded > true_cap, reason)
+        if current_level > 0 and clean_streak >= self.clean_windows_to_relax:
+            nxt = max(0, current_level - 1)
+            return PolicyDecision(self.policy_id, device_id, nxt, False, nxt > true_cap, "p4u_verify_relax")
+        return PolicyDecision(self.policy_id, device_id, current_level, False, current_level > true_cap, "hold")
+
+
 def build_all_policies(criticality_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, ContainmentPolicy]:
     return {
         "P0": P0StaticIsolate(criticality_cfg),
@@ -237,4 +277,5 @@ def build_all_policies(criticality_cfg: Optional[Dict[str, Any]] = None) -> Dict
         "P3": P3AdaptiveUncapped(criticality_cfg),
         "P4": P4FullSystem(criticality_cfg),
         "P5": P5CappedEvidenceLadder(criticality_cfg),
+        "P4_uncapped": P4Uncapped(criticality_cfg),
     }

@@ -255,8 +255,12 @@ def _execute_single_attempt(run_spec: Dict[str, Any], attempt: int) -> Tuple[boo
 
     scen_args: List[str] = []
     spaced_cfg: Dict[str, Any] = {}
+    scen_file_in_sim = str(run_spec.get("scenario_file") or "/traffic_gen/simulator/config/scenarios.json")
+    scen_file_host = os.path.join(REPO_ROOT, scen_file_in_sim.lstrip("/").replace("/", os.sep))
     if scen_set == "full_attack_catalog":
-        scen_args = ["--scenario", "/traffic_gen/simulator/config/scenarios.json"]
+        scen_args = ["--scenario", scen_file_in_sim]
+    elif scen_set == "v2_attack_catalog":
+        scen_args = ["--scenario", scen_file_in_sim]
     elif scen_set in ("spaced_attack_catalog", "spaced_attack_factorial"):
         spaced_gap_s = float(run_spec.get("spaced_gap_s", 1500.0 if scen_set == "spaced_attack_factorial" else 600.0))
         spaced_ids_raw = run_spec.get("spaced_attack_ids")
@@ -443,7 +447,7 @@ def _execute_single_attempt(run_spec: Dict[str, Any], attempt: int) -> Tuple[boo
         "git_commit": _git_commit(),
         "config_hashes": {
             "profiles_sha256": _sha256_file(os.path.join(REPO_ROOT, "traffic_gen", "simulator", "config", "profiles.json")),
-            "scenarios_sha256": _sha256_file(os.path.join(REPO_ROOT, "traffic_gen", "simulator", "config", "scenarios.json")),
+            "scenarios_sha256": _sha256_file(scen_file_host),
             "schema_v1_sha256": _sha256_file(os.path.join(REPO_ROOT, "edge_sensor", "detector", "feature_schema_v1.json")),
             "window_config_sha256": _sha256_file(os.path.join(REPO_ROOT, "edge_sensor", "detector", "window_config.json")),
         },

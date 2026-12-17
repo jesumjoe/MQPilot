@@ -59,6 +59,25 @@ class TestStageB2CounterfactualHarness(unittest.TestCase):
         tbl = format_prediction_error_table(recs)
         self.assertIn("OVERALL (n=2): MAE=1.5", tbl)
 
+    def test_high_rate_stream_exact_topic_qos_attribution(self) -> None:
+        from tools.counterfactual_harness import count_delivered_normal_vs_attack
+        src_ip = "172.28.10.13"
+        base_epoch = 1796448000.0
+        # 139 legit metadata publishes at 12 msg/s + 5 off-contract qos=0 attack publishes interleaved
+        gt_rows = []
+        tap_rows = []
+        for i in range(139):
+            t_iso = f"2026-12-16T00:00:{i // 12:02d}.{(i % 12) * 80000:06d}+0000"
+            gt_rows.append({"event_kind": "publish", "src_ip": src_ip, "label": "normal", "wall_timestamp": t_iso, "topic": "devices/camera-01/metadata", "qos": 1})
+            tap_rows.append({"event_type": "mqtt", "src_ip": src_ip, "timestamp": t_iso, "mqtt": {"publish": {"topic": "devices/camera-01/metadata", "qos": 1, "dup": False}}})
+        for j in range(5):
+            t_iso = f"2026-12-16T00:00:{2 + j * 2:02d}.050000+0000"
+            gt_rows.append({"event_kind": "publish", "src_ip": src_ip, "label": "attack", "wall_timestamp": t_iso, "topic": f"devices/camera-01/diag_sync_chunk/0{j+1}", "qos": 0})
+            tap_rows.append({"event_type": "mqtt", "src_ip": src_ip, "timestamp": t_iso, "mqtt": {"publish": {"topic": f"devices/camera-01/diag_sync_chunk/0{j+1}", "qos": 0, "dup": False}}})
+        legit, atk = count_delivered_normal_vs_attack(gt_rows, tap_rows, src_ip)
+        self.assertEqual(legit, 139)
+        self.assertEqual(atk, 5)
+
 
 if __name__ == "__main__":
     unittest.main()

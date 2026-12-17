@@ -1,0 +1,179 @@
+{
+  "version": "2.0",
+  "scenario_name": "mqpilot_v2_multiwindow_registered_devices",
+  "seed": 20261216,
+  "attacks": [
+    {
+      "attack_id": "atk-01-publish-flood",
+      "device": "temp-sensor-01",
+      "mode": "compromised_device",
+      "attack_type": "publish_flood",
+      "start": 60.0,
+      "end": 420.0,
+      "seed": 202601,
+      "parameters": {
+        "rate_hz": 20.0,
+        "topic": "devices/temp-sensor-01/telemetry",
+        "payload_bytes": 42,
+        "qos": 0
+      }
+    },
+    {
+      "attack_id": "atk-04-c2-beacon",
+      "device": "smart-plug-01",
+      "mode": "compromised_device",
+      "attack_type": "c2_beacon",
+      "start": 720.0,
+      "end": 1620.0,
+      "seed": 202604,
+      "parameters": {
+        "interval_s": 2.5,
+        "topic": "devices/smart-plug-01/diag",
+        "signature_marker": "MQPILOT_TEST_SIG",
+        "qos": 1
+      }
+    },
+    {
+      "attack_id": "atk-05-slow-rate-drift",
+      "device": "temp-sensor-01",
+      "mode": "compromised_device",
+      "attack_type": "slow_rate_drift",
+      "start": 1920.0,
+      "end": 2280.0,
+      "seed": 202605,
+      "parameters": {
+        "initial_interval_s": 8.0,
+        "final_interval_s": 1.2,
+        "steps": 10,
+        "topic": "devices/temp-sensor-01/telemetry",
+        "payload_bytes": 41,
+        "qos": 0
+      }
+    },
+    {
+      "attack_id": "atk-06-cross-profile-mimicry",
+      "device": "humidity-sensor-02",
+      "mode": "compromised_device",
+      "attack_type": "cross_profile_mimicry",
+      "start": 2580.0,
+      "end": 3480.0,
+      "seed": 202606,
+      "parameters": {
+        "target_profile": "camera-01",
+        "interval_s": 1.0,
+        "payload_bytes_range": [1800, 2800],
+        "topic": "devices/camera-01/metadata",
+        "qos": 1
+      }
+    },
+    {
+      "attack_id": "atk-09-canary-access",
+      "device": "door-sensor-01",
+      "mode": "compromised_device",
+      "attack_type": "canary_access",
+      "start": 3780.0,
+      "end": 4680.0,
+      "seed": 202609,
+      "parameters": {
+        "subscribe_topic": "mqpilot/canary/credentials",
+        "publish_topic": "mqpilot/canary/secrets",
+        "payload": "{\"probe\":\"canary_enum\",\"stage\":2}",
+        "qos": 1,
+        "repeat_interval_s": 150.0
+      }
+    },
+    {
+      "attack_id": "atk-11-threshold-hugging",
+      "device": "smart-switch-01",
+      "mode": "compromised_device",
+      "attack_type": "threshold_hugging",
+      "start": 4980.0,
+      "end": 5880.0,
+      "seed": 202611,
+      "parameters": {
+        "connects_per_10s_window": 7,
+        "spacing_s": 1.45,
+        "windows": 90,
+        "window_gap_s": 2.5,
+        "topic": "devices/smart-switch-01/heartbeat",
+        "payload_bytes": 64
+      }
+    },
+    {
+      "attack_id": "atk-13-cross-topic-lateral",
+      "device": "temp-sensor-01",
+      "mode": "compromised_device",
+      "attack_type": "cross_topic_lateral_movement",
+      "start": 6180.0,
+      "end": 6540.0,
+      "seed": 202613,
+      "parameters": {
+        "command_target_device": "smart-switch-01",
+        "command_topic": "devices/smart-switch-01/cmd",
+        "command_payload": "{\"cmd\":\"FORCE_OFF\",\"src\":\"temp-sensor-01\"}",
+        "eavesdrop_target_device": "camera-01",
+        "eavesdrop_topic": "devices/camera-01/metadata",
+        "qos": 1,
+        "repeat_interval_s": 60.0
+      }
+    },
+    {
+      "attack_id": "atk-10-qos-retain-abuse",
+      "device": "smart-plug-01",
+      "mode": "compromised_device",
+      "attack_type": "qos_retain_abuse",
+      "start": 6840.0,
+      "end": 7740.0,
+      "seed": 202610,
+      "parameters": {
+        "topics": [
+          "devices/smart-plug-01/override",
+          "devices/smart-switch-01/override",
+          "devices/broadcast/state_poison"
+        ],
+        "qos": 2,
+        "retain": true,
+        "payload_bytes": 512,
+        "cleanup_retained_on_exit": true,
+        "repeat_interval_s": 150.0
+      }
+    },
+    {
+      "attack_id": "atk-07-hidden-in-volume",
+      "device": "camera-01",
+      "mode": "compromised_device",
+      "attack_type": "hidden_in_volume",
+      "start": 8040.0,
+      "end": 8220.0,
+      "seed": 202607,
+      "parameters": {
+        "exfil_count": 15,
+        "exfil_topic_prefix": "devices/camera-01/diag_sync_chunk",
+        "exfil_payload_bytes": 96,
+        "qos": 0
+      }
+    },
+    {
+      "attack_id": "atk-12-coordinated-botnet",
+      "devices": [
+        "temp-sensor-01",
+        "humidity-sensor-02",
+        "smart-switch-01",
+        "door-sensor-01"
+      ],
+      "mode": "compromised_device",
+      "attack_type": "coordinated_low_rate_botnet",
+      "start": 8520.0,
+      "end": 9420.0,
+      "seed": 202612,
+      "parameters": {
+        "interval_s": 5.0,
+        "phase_step_s": 0.25,
+        "aggregate_10s_threshold_msgs": 5,
+        "payload_bytes": 48,
+        "qos": 0
+      }
+    }
+  ],
+  "benign_scenarios": []
+}
