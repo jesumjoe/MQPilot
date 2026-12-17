@@ -1,0 +1,41 @@
+{
+  "manifest_name": "v2_test",
+  "description": "MQPilot V2 unseen test manifest (3 multi-window 10-attack runs + 1 normal-sync storm @ scale 10.0, ~55m wall).",
+  "runs": [
+    {
+      "run_id": "v2_test_attack_s7401",
+      "role": "test_attack",
+      "seed": 7401,
+      "time_scale": 10.0,
+      "sim_duration_s": 10320.0,
+      "scenario_set": "v2_attack_catalog",
+      "scenario_file": "/traffic_gen/simulator/config/scenarios_v2.json"
+    },
+    {
+      "run_id": "v2_test_attack_s7402",
+      "role": "test_attack",
+      "seed": 7402,
+      "time_scale": 10.0,
+      "sim_duration_s": 10320.0,
+      "scenario_set": "v2_attack_catalog",
+      "scenario_file": "/traffic_gen/simulator/config/scenarios_v2.json"
+    },
+    {
+      "run_id": "v2_test_attack_s7403",
+      "role": "test_attack",
+      "seed": 7403,
+      "time_scale": 10.0,
+      "sim_duration_s": 10320.0,
+      "scenario_set": "v2_attack_catalog",
+      "scenario_file": "/traffic_gen/simulator/config/scenarios_v2.json"
+    },
+    {
+      "run_id": "v2_test_normal_sync_s7206",
+      "role": "test",
+      "seed": 7206,
+      "time_scale": 10.0,
+      "sim_duration_s": 1800.0,
+      "scenario_set": "normal-sync"
+    }
+  ]
+}

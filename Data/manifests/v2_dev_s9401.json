@@ -1,0 +1,15 @@
+{
+  "manifest_name": "v2_dev_s9401",
+  "description": "MQPilot V2 Step 2.3 dev sanity run (10 multi-window registered-device attacks, scale=10.0, sim=10320s, wall~17.2m).",
+  "runs": [
+    {
+      "run_id": "v2_dev_attack_s9401",
+      "role": "dev_attack",
+      "seed": 9401,
+      "time_scale": 10.0,
+      "sim_duration_s": 10320.0,
+      "scenario_set": "v2_attack_catalog",
+      "scenario_file": "/traffic_gen/simulator/config/scenarios_v2.json"
+    }
+  ]
+}
