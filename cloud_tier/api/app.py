@@ -1,9 +1,10 @@
 """Stage 6 Cloud Tier API: Live Trust Score, State Machine, Fused/Campaign Ingestion & TIP Guard."""
+import json
 import os
 import time
 from flask import Flask, jsonify, request
 
-from explanations import build_device_explanation, build_posture_advisor
+from explanations import build_device_explanation, build_device_xai, build_posture_advisor
 from trust_engine import LAB_DEVICES, TIPGuard, TrustStateManager
 
 app = Flask(__name__)
@@ -147,6 +148,23 @@ def api_device_explanation(device_id: str):
     if snap is None:
         return jsonify({"error": f"Unknown device {device_id}"}), 404
     return jsonify(build_device_explanation(snap))
+
+
+@app.route("/api/devices/<device_id>/xai")
+def api_device_xai(device_id: str):
+    snap = trust_mgr.get_device_snapshot(device_id)
+    if snap is None:
+        return jsonify({"error": f"Unknown device {device_id}"}), 404
+    return jsonify(build_device_xai(snap))
+
+
+@app.route("/api/ml/comparison")
+def api_ml_comparison():
+    for p in ("/data/v2_cloud_ml/comparison.json", os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "v2_cloud_ml", "comparison.json")):
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as fh:
+                return jsonify(json.load(fh))
+    return jsonify({"error": "comparison.json not found"}), 404
 
 
 @app.route("/api/posture")

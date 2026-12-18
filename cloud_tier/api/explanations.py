@@ -202,6 +202,17 @@ def build_device_explanation(
         "summary": rec_summary,
     }
 
+    cloud_xai = device_snap.get("last_cloud_xai")
+    xai_summary = {
+        "edge_model": "M2_robust_z_v1.0",
+        "edge_anomaly_score": float(device_snap.get("last_anomaly_score", 0.0)),
+        "cloud_model": (cloud_xai or {}).get("model_name", "IsolationForest"),
+        "cloud_model_version": (cloud_xai or {}).get("model_version", "cloud_v2"),
+        "cloud_severity_score": (cloud_xai or {}).get("severity_score"),
+        "cloud_anomalous": (cloud_xai or {}).get("is_anomalous"),
+        "top_shap_feature": ((cloud_xai or {}).get("top_features") or [{}])[0].get("feature"),
+    }
+
     return {
         "device_id": dev_id,
         "generated_by": "deterministic_template_v1",
@@ -209,6 +220,43 @@ def build_device_explanation(
         "why_we_think_so": why_we_think_so,
         "containment_options": options,
         "recommended_action": recommended_action,
+        "xai_summary": xai_summary,
+    }
+
+
+def build_device_xai(
+    device_snap: Dict[str, Any],
+    device_profiles: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build structured 3-layer XAI payload (Layer 1: Edge M2 + Cloud TreeSHAP; Layer 2: Multi-Plane; Layer 3: C4)."""
+    c4 = build_device_explanation(device_snap, device_profiles=device_profiles)
+    cloud_xai = device_snap.get("last_cloud_xai")
+    planes = list(device_snap.get("triggered_planes") or [])
+    sids = sorted({int(s) for s in (device_snap.get("last_sids") or [])})
+    ev_tier = str(device_snap.get("evidence_tier") or "E0")
+    dev_sum = list(device_snap.get("last_deviation_summary") or [])
+
+    return {
+        "device_id": str(device_snap["id"]),
+        "generated_by": "mqpilot_v2_3layer_xai",
+        "layer_1_feature_attribution": {
+            "edge_m2": {
+                "model_name": "M2_robust_z",
+                "model_version": "1.0",
+                "anomaly_score": float(device_snap.get("last_anomaly_score", 0.0)),
+                "top_deviations": dev_sum,
+            },
+            "cloud_iforest_shap": cloud_xai,
+        },
+        "layer_2_evidence_correlation": {
+            "evidence_tier": ev_tier,
+            "triggered_planes": planes,
+            "suricata_sids": sids,
+            "edge_m2_active": "ml_behavioral" in planes or bool(dev_sum),
+            "cloud_iforest_active": bool((cloud_xai or {}).get("is_anomalous", False)),
+            "contract_or_canary_active": any(p in ("contract_topic", "canary", "identity") for p in planes),
+        },
+        "layer_3_impact_decision": c4,
     }
 
 

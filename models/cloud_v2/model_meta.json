@@ -1,0 +1,100 @@
+{
+  "model_name": "IsolationForest",
+  "model_version": "cloud_v2",
+  "feature_order": [
+    "mqtt_event_count",
+    "mqtt_payload_bytes",
+    "mqtt_events_per_second",
+    "mqtt_payload_bytes_per_second",
+    "publish_count",
+    "subscribe_count",
+    "connect_count",
+    "disconnect_count",
+    "unique_topics",
+    "average_payload_size",
+    "maximum_payload_size",
+    "minimum_payload_size",
+    "mean_inter_arrival_time",
+    "std_inter_arrival_time",
+    "connection_rate",
+    "qos0_ratio",
+    "qos1_ratio",
+    "qos2_ratio",
+    "retain_count"
+  ],
+  "hyperparameters": {
+    "n_estimators": 200,
+    "max_samples": "auto",
+    "contamination": 0.005,
+    "random_state": 20261218
+  },
+  "calibration_rule": "val_normal_q01_minus_0.02",
+  "train_run_ids": [
+    "train_normal_s6001",
+    "train_normal_s6002",
+    "train_normal_s6003",
+    "train_normal_s6004",
+    "train_normal_s6005",
+    "train_normal_s6006",
+    "train_normal_s6007",
+    "train_normal_s6008",
+    "train_normal_s6009",
+    "train_normal_s6010",
+    "train_normal_s6011",
+    "train_normal_s6012"
+  ],
+  "val_run_ids": [
+    "val_normal_s6101",
+    "val_normal_s6102",
+    "val_normal_s6103",
+    "val_normal_s6104",
+    "val_normal_s6105",
+    "val_normal_s6106"
+  ],
+  "artifact": "iforest_models.joblib",
+  "artifact_sha256": "05d0eecce0296cb27ac8413e782467dbae541a04544a42af2adae353a2552596",
+  "devices": {
+    "camera-01": {
+      "window_s": 60,
+      "train_rows": 1440,
+      "val_rows": 720,
+      "val_min_score": -0.049316,
+      "threshold": 0.021187
+    },
+    "door-sensor-01": {
+      "window_s": 300,
+      "train_rows": 288,
+      "val_rows": 144,
+      "val_min_score": 0.082005,
+      "threshold": 0.096782
+    },
+    "humidity-sensor-02": {
+      "window_s": 300,
+      "train_rows": 288,
+      "val_rows": 144,
+      "val_min_score": 0.060839,
+      "threshold": 0.069753
+    },
+    "smart-plug-01": {
+      "window_s": 300,
+      "train_rows": 288,
+      "val_rows": 144,
+      "val_min_score": -0.002466,
+      "threshold": 0.028346
+    },
+    "smart-switch-01": {
+      "window_s": 300,
+      "train_rows": 288,
+      "val_rows": 144,
+      "val_min_score": 0.013854,
+      "threshold": 0.034303
+    },
+    "temp-sensor-01": {
+      "window_s": 120,
+      "train_rows": 720,
+      "val_rows": 360,
+      "val_min_score": -0.040523,
+      "threshold": -0.003834
+    }
+  }
+}

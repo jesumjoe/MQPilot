@@ -28,6 +28,16 @@ def _load_detector_json(filename: str, fallback: Dict[str, Any]) -> Dict[str, An
     return dict(fallback)
 
 
+def _load_cloud_scorer() -> Any:
+    import sys
+    for d in ("/cloud_tier", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
+        if d not in sys.path and os.path.exists(os.path.join(d, "ml", "cloud_scorer.py")):
+            sys.path.insert(0, d)
+    try:
+        from ml.cloud_scorer import CloudIsolationForestScorer
+        return CloudIsolationForestScorer()
+    except Exception:
+        return None
 def _load_evidence_engine() -> Any:
     import sys
     for d in _DETECTOR_CANDIDATE_DIRS:
@@ -93,6 +103,8 @@ class TrustStateManager:
                 "admin_locked": False,
                 "last_sids": [],
                 "last_deviation_summary": [],
+                "last_anomaly_score": 0.0,
+                "last_cloud_xai": None,
                 "level_entered_ts": t0,
                 "last_relaxed_ts": -1e9,
                 "last_lease_issued_ts": 0.0,
@@ -100,6 +112,7 @@ class TrustStateManager:
             }
         self.ip_to_id = {d["ip"]: d["id"] for d in self.devices}
         self.evidence_engine = _load_evidence_engine()
+        self.cloud_scorer = _load_cloud_scorer()
         self.preview_cfg = _load_detector_json("preview_config.json", {"suppression_threshold_pct": 80.0})
         self.lease_cfg = _load_detector_json("lease_config.json", {"lease_seconds": 180.0})
         if policy_cfg_path is not None:
@@ -238,6 +251,13 @@ class TrustStateManager:
                 rec["last_sids"] = sorted(set(sids))
             if isinstance(evt.get("deviation_summary"), list):
                 rec["last_deviation_summary"] = list(evt["deviation_summary"])[:5]
+            if evt.get("anomaly_score") is not None:
+                rec["last_anomaly_score"] = float(evt["anomaly_score"])
+            if isinstance(evt.get("features"), dict) and self.cloud_scorer is not None:
+                try:
+                    rec["last_cloud_xai"] = self.cloud_scorer.score_with_shap(dev_id, evt["features"])
+                except Exception:
+                    pass
 
             ev_summary = {
                 "classification": evt.get("classification"),
@@ -340,6 +360,8 @@ class TrustStateManager:
                     "relax_history": list(r.get("relax_history", [])),
                     "last_sids": list(r.get("last_sids", [])),
                     "last_deviation_summary": list(r.get("last_deviation_summary", [])),
+                    "last_anomaly_score": float(r.get("last_anomaly_score", 0.0)),
+                    "last_cloud_xai": r.get("last_cloud_xai"),
                 }
                 for r in self.records.values()
             ]

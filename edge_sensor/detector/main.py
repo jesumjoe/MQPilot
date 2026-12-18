@@ -50,6 +50,7 @@ def build_fused_payload(
     anomaly_score: float = 0.0,
     preview_vector: Optional[List[Dict[str, Any]]] = None,
     deviation_summary: Optional[List[Dict[str, Any]]] = None,
+    features: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """FR9-compliant cloud payload: metadata, scores, SIDs, preview counts only (no raw MQTT payload text)."""
     payload: Dict[str, Any] = {
@@ -70,6 +71,8 @@ def build_fused_payload(
         payload["preview_vector"] = preview_vector
     if deviation_summary:
         payload["deviation_summary"] = deviation_summary
+    if isinstance(features, dict):
+        payload["features"] = {str(k): float(v) for k, v in features.items()}
     return payload
 
 
@@ -177,6 +180,7 @@ class LiveEdgePipeline:
                     anomaly_score=float(s_res["score"]),
                     preview_vector=pvec,
                     deviation_summary=d_sum,
+                    features=dict(win.features),
                 )
                 active_lvl = self.rule_controller.states[dev].level if dev in self.rule_controller.states else 0
                 if fev.planes_triggered or active_lvl > 0:
