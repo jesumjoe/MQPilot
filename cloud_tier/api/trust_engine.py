@@ -137,6 +137,7 @@ class TrustStateManager:
         self.enforcement_results: List[Dict[str, Any]] = []
         self.desired_rule_table_hash: Optional[str] = None
         self.last_heartbeat: Optional[Dict[str, Any]] = None
+        self._latest_topology: Optional[Dict[str, Any]] = None
 
     def _compute_state(self, rec: Dict[str, Any]) -> str:
         if rec["admin_locked"] and rec["state"] in ("Contained", "Critical"):
@@ -758,6 +759,57 @@ class TrustStateManager:
                     self.alerts.pop(0)
                 return False, "Heartbeat rule_table_hash mismatch"
             return True, "Heartbeat matches desired state"
+
+    def ingest_topology(self, snap: Dict[str, Any]) -> None:
+        if contains_raw_payload(snap):
+            raise ValueError("FR9 violation: raw MQTT payload text is forbidden in topology snapshot")
+        with self._lock:
+            stored = dict(snap)
+            stored["received_at"] = round(time.time(), 3)
+            stored["edge_reported"] = True
+            self._latest_topology = stored
+
+    def get_topology(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._latest_topology is not None:
+                return dict(self._latest_topology)
+        return {
+            "edge_reported": False,
+            "collected_at": round(time.time(), 3),
+            "physical_layer": {
+                "deployment_mode": os.environ.get("DEPLOYMENT_MODE", "single-laptop"),
+                "edge_host_ip": os.environ.get("EDGE_HOST_IP", "127.0.0.1"),
+                "cloud_host_ip": os.environ.get("CLOUD_HOST_IP", "127.0.0.1"),
+                "cloud_reachable": True,
+                "cloud_rtt_ms": None,
+                "default_egress_route": "awaiting_edge_report",
+            },
+            "virtual_layer": {
+                "networks": {
+                    "device_net": os.environ.get("DEVICE_NET_SUBNET", "172.28.10.0/24"),
+                    "broker_net": os.environ.get("BROKER_NET_SUBNET", "172.28.20.0/24"),
+                    "cloud_ui_net": os.environ.get("CLOUD_UI_NET_SUBNET", "172.28.30.0/24"),
+                },
+                "nodes": [],
+                "nfqueue_forward": {
+                    "dport_1883_pkts": 0,
+                    "dport_1883_bytes": 0,
+                    "sport_1883_pkts": 0,
+                    "sport_1883_bytes": 0,
+                    "active_mqpilot_chains": [],
+                    "raw_available": False,
+                },
+                "suricata_running": None,
+                "edge_cloud_heartbeat_age_s": None,
+            },
+            "external_adversary": {
+                "id": "kali_vm",
+                "role": "external_adversary",
+                "is_iot_node": False,
+                "visible_only_on_incident": True,
+                "recent_incidents": [],
+            },
+        }
 
 
 class TIPGuard:

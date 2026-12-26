@@ -22,6 +22,10 @@ services:
       - net.ipv4.ip_forward=1
     environment:
       - CLOUD_API_URL=${EDGE_CLOUD_API_URL:-http://172.28.20.20:5000}
+      - EDGE_HOST_IP=${EDGE_HOST_IP:-127.0.0.1}
+      - CLOUD_HOST_IP=${CLOUD_HOST_IP:-127.0.0.1}
+      - DEPLOYMENT_MODE=${DEPLOYMENT_MODE:-single-laptop}
+      - ENABLE_EXTERNAL_MQTT_INGRESS=${ENABLE_EXTERNAL_MQTT_INGRESS:-0}
       - MQPILOT_ADMIN_TOKEN=${MQPILOT_ADMIN_TOKEN:-dev-admin-token}
       - MQPILOT_TIP_SECRET=${MQPILOT_TIP_SECRET:-dev-tip-secret}
       - MQPILOT_CMD_SECRET=${MQPILOT_CMD_SECRET:-dev-cmd-secret}
@@ -59,6 +63,11 @@ services:
       - MQPILOT_ADMIN_TOKEN=${MQPILOT_ADMIN_TOKEN:-dev-admin-token}
       - MQPILOT_TIP_SECRET=${MQPILOT_TIP_SECRET:-dev-tip-secret}
       - MQPILOT_CMD_SECRET=${MQPILOT_CMD_SECRET:-dev-cmd-secret}
+      - MQPILOT_SIM_SECRET=${MQPILOT_SIM_SECRET:-dev-sim-secret}
+      - SIM_CONTROLLER_URL=${SIM_CONTROLLER_URL:-http://172.28.20.30:8090}
+      - EDGE_HOST_IP=${EDGE_HOST_IP:-127.0.0.1}
+      - CLOUD_HOST_IP=${CLOUD_HOST_IP:-127.0.0.1}
+      - DEPLOYMENT_MODE=${DEPLOYMENT_MODE:-single-laptop}
       - PYTHONPATH=/cloud_tier/api:/cloud_tier
     networks:
       broker_net:
@@ -87,6 +96,23 @@ services:
         ipv4_address: ${DASHBOARD_UI_IP:-172.28.30.30}
     depends_on:
       - cloud_tier
+
+  sim_controller:
+    build: ./sim_controller
+    container_name: sim_controller
+    ports:
+      - "${SIM_CONTROLLER_PORT:-8090}:8090"
+    environment:
+      - MQPILOT_SIM_SECRET=${MQPILOT_SIM_SECRET:-dev-sim-secret}
+      - SIM_AUDIT_LOG=/edge_sensor/logs/sim_control_audit.jsonl
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./sim_controller:/sim_controller
+      - ./edge_sensor/logs:/edge_sensor/logs
+      - ./traffic_gen/simulator/config:/traffic_gen/simulator/config:ro
+    networks:
+      broker_net:
+        ipv4_address: ${SIM_CONTROLLER_IP:-172.28.20.30}
 
   attacker_kali:
     build: ./attacker_kali

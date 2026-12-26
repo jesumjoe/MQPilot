@@ -1,0 +1,182 @@
+name: mqpilot-edge
+
+x-sim-common: &sim_common
+  build: ./traffic_gen
+  image: mqpilot-simulator:latest
+  cap_add:
+    - NET_ADMIN
+  volumes:
+    - ./traffic_gen:/traffic_gen
+  depends_on:
+    - edge_sensor
+    - iot_broker
+
+services:
+  edge_sensor:
+    build: ./edge_sensor
+    container_name: edge_sensor
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    sysctls:
+      - net.ipv4.ip_forward=1
+    ports:
+      - "${EDGE_MQTT_INGRESS_PORT:-1883}:1883"
+    environment:
+      - CLOUD_API_URL=${EDGE_CLOUD_API_URL:-http://192.168.1.20:5000}
+      - EDGE_HOST_IP=${EDGE_HOST_IP:-192.168.1.10}
+      - CLOUD_HOST_IP=${CLOUD_HOST_IP:-192.168.1.20}
+      - DEPLOYMENT_MODE=two-laptop-edge
+      - ENABLE_EXTERNAL_MQTT_INGRESS=1
+      - MQPILOT_ADMIN_TOKEN=${MQPILOT_ADMIN_TOKEN:-dev-admin-token}
+      - MQPILOT_TIP_SECRET=${MQPILOT_TIP_SECRET:-dev-tip-secret}
+      - MQPILOT_CMD_SECRET=${MQPILOT_CMD_SECRET:-dev-cmd-secret}
+    networks:
+      device_net:
+        ipv4_address: ${EDGE_DEVICE_IP:-172.28.10.254}
+      broker_net:
+        ipv4_address: ${EDGE_BROKER_IP:-172.28.20.254}
+    volumes:
+      - ./edge_sensor:/edge_sensor
+      - ./traffic_gen:/traffic_gen:ro
+      - ./models:/models:ro
+      - ./Data/PCAP:/pcaps
+
+  iot_broker:
+    image: eclipse-mosquitto:latest
+    container_name: iot_broker
+    cap_add:
+      - NET_ADMIN
+    # Intentionally NO host port 1883 published here: all external MQTT traffic enters
+    # via edge_sensor:1883 so it traverses FORWARD -> NFQUEUE 1 -> Suricata IPS.
+    networks:
+      broker_net:
+        ipv4_address: ${BROKER_IP:-172.28.20.10}
+    volumes:
+      - ./iot_broker/mosquitto.conf:/mosquitto/config/mosquitto.conf
+    command: /bin/sh -c "ip route replace ${DEVICE_NET_SUBNET:-172.28.10.0/24} via ${EDGE_BROKER_IP:-172.28.20.254} && exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf"
+
+  sim_controller:
+    build: ./sim_controller
+    container_name: sim_controller
+    ports:
+      - "${SIM_CONTROLLER_PORT:-8090}:8090"
+    environment:
+      - MQPILOT_SIM_SECRET=${MQPILOT_SIM_SECRET:-dev-sim-secret}
+      - SIM_AUDIT_LOG=/edge_sensor/logs/sim_control_audit.jsonl
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./sim_controller:/sim_controller
+      - ./edge_sensor/logs:/edge_sensor/logs
+      - ./traffic_gen/simulator/config:/traffic_gen/simulator/config:ro
+    networks:
+      broker_net:
+        ipv4_address: ${SIM_CONTROLLER_IP:-172.28.20.30}
+
+  sim_temp_sensor_01:
+    <<: *sim_common
+    container_name: sim_temp_sensor_01
+    environment:
+      - DEVICE_ID=temp-sensor-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: ${SIM_TEMP_IP:-172.28.10.11}
+
+  sim_humidity_sensor_02:
+    <<: *sim_common
+    container_name: sim_humidity_sensor_02
+    environment:
+      - DEVICE_ID=humidity-sensor-02
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: ${SIM_HUMIDITY_IP:-172.28.10.12}
+
+  sim_camera_01:
+    <<: *sim_common
+    container_name: sim_camera_01
+    environment:
+      - DEVICE_ID=camera-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: ${SIM_CAMERA_IP:-172.28.10.13}
+
+  sim_smart_switch_01:
+    <<: *sim_common
+    container_name: sim_smart_switch_01
+    environment:
+      - DEVICE_ID=smart-switch-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: ${SIM_SWITCH_IP:-172.28.10.14}
+
+  sim_door_sensor_01:
+    <<: *sim_common
+    container_name: sim_door_sensor_01
+    environment:
+      - DEVICE_ID=door-sensor-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: ${SIM_DOOR_IP:-172.28.10.15}
+
+  sim_smart_plug_01:
+    <<: *sim_common
+    container_name: sim_smart_plug_01
+    environment:
+      - DEVICE_ID=smart-plug-01
+      - SIM_SEED=${SIM_SEED:-20261205}
+      - SIM_TIME_SCALE=${SIM_TIME_SCALE:-1.0}
+      - SIM_DURATION=${SIM_DURATION:-0}
+      - SIM_SCENARIO=${SIM_SCENARIO:-}
+      - SIM_ONLY_ATTACK_ID=${SIM_ONLY_ATTACK_ID:-}
+      - SIM_GT_PATH=${SIM_GT_PATH:-/traffic_gen/logs/ground_truth.jsonl}
+      - SIM_IDLE=${SIM_IDLE:-0}
+    networks:
+      device_net:
+        ipv4_address: ${SIM_PLUG_IP:-172.28.10.16}
+
+networks:
+  device_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${DEVICE_NET_SUBNET:-172.28.10.0/24}
+  broker_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${BROKER_NET_SUBNET:-172.28.20.0/24}

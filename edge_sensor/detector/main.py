@@ -14,6 +14,9 @@ from .fusion_engine import DeviceMatchedFusionEngine
 from .impact_preview import ImpactPreviewEngine, normalize_header_event
 from .schemas import FEATURE_ORDER
 from .scorer import DeviceAnomalyScorer
+from .topology import collect_topology_snapshot
+import hashlib
+import hmac
 
 CLOUD_API_URL = os.environ.get("CLOUD_API_URL", "http://172.28.20.20:5000")
 TAP_JSONL_PATH = os.environ.get("TAP_JSONL_PATH", "/edge_sensor/logs/mqtt_tap.jsonl")
@@ -21,11 +24,14 @@ MODEL_DIR = os.environ.get("MODEL_DIR", "/models/v1.0")
 PROFILES_PATH = os.environ.get("PROFILES_PATH", "/traffic_gen/simulator/config/profiles.json")
 
 
-def _post_json(url: str, payload: Dict[str, Any], timeout_s: float = 2.0) -> bool:
+def _post_json(url: str, payload: Dict[str, Any], timeout_s: float = 2.0, headers: Optional[Dict[str, str]] = None) -> bool:
+    hdrs = {"Content-Type": "application/json"}
+    if headers:
+        hdrs.update(headers)
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers=hdrs,
         method="POST",
     )
     try:
@@ -124,10 +130,21 @@ class LiveEdgePipeline:
         self._recent_events: Dict[str, Deque[Dict[str, Any]]] = {d: deque(maxlen=300) for d in self.exp_ips}
         self._topics_by_win: Dict[Tuple[str, int], Set[str]] = defaultdict(set)
         self._fleet_buffer: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+        self._external_alerts: Deque[Dict[str, Any]] = deque(maxlen=20)
+        self._last_topology_ts: float = 0.0
 
     def process_eve_alert(self, alert_ev: Dict[str, Any]) -> None:
         if alert_ev.get("event_type") != "alert":
             return
+        src_ip = str(alert_ev.get("src_ip", ""))
+        if src_ip and src_ip not in self.reg_ips:
+            al = alert_ev.get("alert") or {}
+            self._external_alerts.append({
+                "src_ip": src_ip,
+                "sid": al.get("signature_id"),
+                "signature": str(al.get("signature", ""))[:120],
+                "ts": round(time.time(), 3),
+            })
         raw_ts = parse_eve_timestamp(alert_ev.get("timestamp"))
         rel_t = self.extractor._to_rel_time(raw_ts) if raw_ts > 0 else 0.0
         self.fusion.ingest_suricata_alert(alert_ev, sim_time_s=rel_t)
@@ -256,12 +273,44 @@ class LiveEdgePipeline:
             hb = self.cmd_receiver.build_heartbeat(now_ts=now)
             if self._post(f"{self.cloud_url}/api/ingest/heartbeat", hb):
                 self._last_heartbeat_ts = now
+            self._post_topology(now)
 
         return {
             "cloud_reachable": self.cloud_reachable,
             "enforced": enforced,
             "lease_actions": lease_actions,
         }
+
+    def _post_topology(self, now_ts: float) -> bool:
+        snap = collect_topology_snapshot(
+            cloud_url=self.cloud_url,
+            cmd_receiver=self.cmd_receiver,
+            last_heartbeat_ts=self._last_heartbeat_ts,
+            external_alerts=list(self._external_alerts),
+            measure_rtt=True,
+            now_ts=now_ts,
+        )
+        raw_bytes = json.dumps(snap).encode("utf-8")
+        secret = os.environ.get("MQPILOT_TIP_SECRET", "dev-tip-secret")
+        ts_str = f"{now_ts:.3f}"
+        sig = hmac.new(secret.encode("utf-8"), f"{ts_str}:".encode("utf-8") + raw_bytes, hashlib.sha256).hexdigest()
+        hdrs = {
+            "Content-Type": "application/json",
+            "X-TIP-Signature": sig,
+            "X-TIP-Timestamp": ts_str,
+        }
+        req = urllib.request.Request(
+            f"{self.cloud_url}/api/ingest/topology",
+            data=raw_bytes,
+            headers=hdrs,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=2.0):
+                self._last_topology_ts = now_ts
+                return True
+        except Exception:
+            return False
 
 
 def run_pipeline() -> None:

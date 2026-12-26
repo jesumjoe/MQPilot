@@ -1,15 +1,72 @@
 """Stage 6 Cloud Tier API: Live Trust Score, State Machine, Fused/Campaign Ingestion & TIP Guard."""
+import hashlib
+import hmac
 import json
 import os
 import time
+import urllib.error
+import urllib.request
+import uuid
 from flask import Flask, jsonify, request
 
 from explanations import build_device_explanation, build_device_xai, build_posture_advisor
-from trust_engine import LAB_DEVICES, TIPGuard, TrustStateManager
+from trust_engine import LAB_DEVICES, TIPGuard, TrustStateManager, contains_raw_payload
 
 app = Flask(__name__)
 trust_mgr = TrustStateManager(LAB_DEVICES)
 tip_guard = TIPGuard()
+
+
+def _extract_admin_token() -> str:
+    hdr = request.headers.get("X-Admin-Token", "").strip()
+    if hdr:
+        return hdr
+    auth = request.headers.get("Authorization", "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
+
+
+def _require_admin() -> bool:
+    expected = os.environ.get("MQPILOT_ADMIN_TOKEN", "")
+    token = _extract_admin_token()
+    return bool(expected and token and hmac.compare_digest(token, expected))
+
+
+def _proxy_sim_request(method: str, path: str, body_dict=None):
+    base_url = os.environ.get("SIM_CONTROLLER_URL", "http://172.28.20.30:8090").rstrip("/")
+    secret = os.environ.get("MQPILOT_SIM_SECRET", "dev-sim-secret")
+    raw_body = json.dumps(body_dict).encode("utf-8") if body_dict is not None else b""
+    ts_str = f"{time.time():.3f}"
+    nonce = uuid.uuid4().hex
+    body_hash = hashlib.sha256(raw_body).hexdigest()
+    msg = f"{ts_str}:{nonce}:{method.upper()}:{path}:{body_hash}".encode("utf-8")
+    sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    headers = {
+        "X-Sim-Auth": sig,
+        "X-Sim-Timestamp": ts_str,
+        "X-Sim-Nonce": nonce,
+    }
+    if body_dict is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(
+        f"{base_url}{path}",
+        data=raw_body if body_dict is not None else None,
+        headers=headers,
+        method=method.upper(),
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=15.0) as resp:
+            return jsonify(json.loads(resp.read().decode("utf-8"))), int(resp.status)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        try:
+            return jsonify(json.loads(raw)), int(exc.code)
+        except Exception:
+            return jsonify({"error": raw[:300]}), int(exc.code)
+    except Exception as exc:
+        return jsonify({"error": f"sim_controller unreachable: {exc}"}), 502
 
 
 def _demo_replay_devices():
@@ -170,6 +227,62 @@ def api_ml_comparison():
 @app.route("/api/posture")
 def api_posture():
     return jsonify(build_posture_advisor())
+
+
+@app.route("/api/ingest/topology", methods=["POST"])
+def api_ingest_topology():
+    raw_body = request.get_data(cache=True) or b""
+    sig = request.headers.get("X-TIP-Signature", "").strip()
+    ts_str = request.headers.get("X-TIP-Timestamp", "").strip()
+    secret = os.environ.get("MQPILOT_TIP_SECRET", "")
+    if not secret or not sig or not ts_str:
+        return jsonify({"error": "missing TIP signature headers"}), 401
+    try:
+        ts_val = float(ts_str)
+    except ValueError:
+        return jsonify({"error": "invalid TIP timestamp"}), 401
+    if abs(time.time() - ts_val) > 60.0:
+        return jsonify({"error": "expired TIP timestamp"}), 403
+    expected = hmac.new(secret.encode("utf-8"), f"{ts_str}:".encode("utf-8") + raw_body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return jsonify({"error": "invalid TIP signature"}), 401
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        trust_mgr.ingest_topology(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"status": "ok"})
+
+
+@app.route("/api/topology")
+def api_topology():
+    snap = trust_mgr.get_topology()
+    if contains_raw_payload(snap):
+        return jsonify({"error": "FR9 violation in topology snapshot"}), 500
+    return jsonify(snap)
+
+
+@app.route("/api/sim/status", methods=["GET"])
+def api_sim_status():
+    if not _require_admin():
+        return jsonify({"error": "Unauthorized: invalid or missing admin token"}), 401
+    return _proxy_sim_request("GET", "/sim/status")
+
+
+@app.route("/api/sim/devices/<device_id>/lifecycle", methods=["POST"])
+def api_sim_lifecycle(device_id: str):
+    if not _require_admin():
+        return jsonify({"error": "Unauthorized: invalid or missing admin token"}), 401
+    body = request.get_json(force=True, silent=True) or {}
+    return _proxy_sim_request("POST", f"/sim/devices/{device_id}/lifecycle", body)
+
+
+@app.route("/api/sim/devices/<device_id>/scenario", methods=["POST"])
+def api_sim_scenario(device_id: str):
+    if not _require_admin():
+        return jsonify({"error": "Unauthorized: invalid or missing admin token"}), 401
+    body = request.get_json(force=True, silent=True) or {}
+    return _proxy_sim_request("POST", f"/sim/devices/{device_id}/scenario", body)
 
 
 if __name__ == "__main__":

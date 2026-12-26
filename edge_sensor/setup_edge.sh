@@ -20,6 +20,16 @@ add_rule -p tcp --dport 1883 -j NFQUEUE --queue-num "$QUEUE" --queue-bypass
 add_rule -p tcp --sport 1883 -j NFQUEUE --queue-num "$QUEUE" --queue-bypass
 echo "[edge] iptables FORWARD tcp/1883 -> NFQUEUE $QUEUE (queue-bypass)"
 
+if [ "${ENABLE_EXTERNAL_MQTT_INGRESS:-0}" = "1" ]; then
+    BROKER_DEST="${BROKER_IP:-172.28.20.10}"
+    DEV_SUBNET="${DEVICE_NET_SUBNET:-172.28.10.0/24}"
+    iptables -t nat -C PREROUTING ! -s "$DEV_SUBNET" -p tcp --dport 1883 -j DNAT --to-destination "${BROKER_DEST}:1883" 2>/dev/null || \
+        iptables -t nat -A PREROUTING ! -s "$DEV_SUBNET" -p tcp --dport 1883 -j DNAT --to-destination "${BROKER_DEST}:1883"
+    iptables -t nat -C POSTROUTING ! -s "$DEV_SUBNET" -d "$BROKER_DEST" -p tcp --dport 1883 -j MASQUERADE 2>/dev/null || \
+        iptables -t nat -A POSTROUTING ! -s "$DEV_SUBNET" -d "$BROKER_DEST" -p tcp --dport 1883 -j MASQUERADE
+    echo "[edge] External MQTT ingress enabled (PREROUTING DNAT + POSTROUTING MASQUERADE for !${DEV_SUBNET} -> ${BROKER_DEST}:1883)"
+fi
+
 # --- 2. Suricata ------------------------------------------------------------
 if ! suricata -T -c "$CONF" -q "$QUEUE" > "$LOG_DIR/suricata-test.log" 2>&1; then
     echo "[edge] ERROR: Suricata config/rules test failed - see $LOG_DIR/suricata-test.log"

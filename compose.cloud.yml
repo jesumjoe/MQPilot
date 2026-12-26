@@ -1,0 +1,50 @@
+name: mqpilot-cloud
+
+services:
+  cloud_tier:
+    build: ./cloud_tier/api
+    container_name: cloud_tier
+    ports:
+      - "${CLOUD_PORT:-5000}:5000"
+    environment:
+      - MQPILOT_ADMIN_TOKEN=${MQPILOT_ADMIN_TOKEN:-dev-admin-token}
+      - MQPILOT_TIP_SECRET=${MQPILOT_TIP_SECRET:-dev-tip-secret}
+      - MQPILOT_CMD_SECRET=${MQPILOT_CMD_SECRET:-dev-cmd-secret}
+      - MQPILOT_SIM_SECRET=${MQPILOT_SIM_SECRET:-dev-sim-secret}
+      - SIM_CONTROLLER_URL=${SIM_CONTROLLER_URL:-http://192.168.1.10:8090}
+      - EDGE_HOST_IP=${EDGE_HOST_IP:-192.168.1.10}
+      - CLOUD_HOST_IP=${CLOUD_HOST_IP:-192.168.1.20}
+      - DEPLOYMENT_MODE=two-laptop-cloud
+      - PYTHONPATH=/cloud_tier/api:/cloud_tier
+    networks:
+      cloud_ui_net:
+        ipv4_address: ${CLOUD_UI_IP:-172.28.30.20}
+    volumes:
+      - ./cloud_tier/api:/cloud_tier/api
+      - ./cloud_tier/ml:/cloud_tier/ml
+      - ./edge_sensor/logs:/edge_sensor/logs
+      - ./edge_sensor/detector:/edge_sensor/detector:ro
+      - ./models:/models:ro
+      - ./models/cloud_v2:/models/cloud_v2:ro
+      - ./data/v2_cloud_ml:/data/v2_cloud_ml:ro
+    working_dir: /cloud_tier/api
+
+  dashboard:
+    build: ./cloud_tier/frontend
+    container_name: dashboard
+    ports:
+      - "${DASHBOARD_PORT:-3000}:80"
+    environment:
+      - CLOUD_API_URL=${DASHBOARD_CLOUD_API_URL:-http://cloud_tier:5000}
+    networks:
+      cloud_ui_net:
+        ipv4_address: ${DASHBOARD_UI_IP:-172.28.30.30}
+    depends_on:
+      - cloud_tier
+
+networks:
+  cloud_ui_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${CLOUD_UI_NET_SUBNET:-172.28.30.0/24}
