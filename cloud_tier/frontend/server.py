@@ -18,12 +18,13 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0") or "0")
         body = self.rfile.read(length) if length > 0 else None
         headers = {}
-        for k in ("Content-Type", "X-Admin-Token"):
+        for k in ("Content-Type", "X-Admin-Token", "Authorization"):
             if k in self.headers:
                 headers[k] = self.headers[k]
         req = urllib.request.Request(target, data=body, headers=headers, method=self.command)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
+            with opener.open(req, timeout=15.0) as resp:
                 data = resp.read()
                 self.send_response(resp.status)
                 self.send_header("Content-Type", resp.headers.get("Content-Type", "application/json"))

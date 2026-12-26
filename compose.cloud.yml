@@ -27,6 +27,8 @@ services:
       - ./models:/models:ro
       - ./models/cloud_v2:/models/cloud_v2:ro
       - ./data/v2_cloud_ml:/data/v2_cloud_ml:ro
+      - ./data/stage9_eval:/data/stage9_eval:ro
+      - ./data/v2_eval:/data/v2_eval:ro
     working_dir: /cloud_tier/api
 
   dashboard:

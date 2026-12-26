@@ -33,6 +33,17 @@ def _require_admin() -> bool:
     return bool(expected and token and hmac.compare_digest(token, expected))
 
 
+def _load_json_candidates(paths):
+    for p in paths:
+        if os.path.exists(p):
+            try:
+                with open(p, "r", encoding="utf-8") as fh:
+                    return True, json.load(fh)
+            except Exception:
+                return False, None
+    return False, None
+
+
 def _proxy_sim_request(method: str, path: str, body_dict=None):
     base_url = os.environ.get("SIM_CONTROLLER_URL", "http://172.28.20.30:8090").rstrip("/")
     secret = os.environ.get("MQPILOT_SIM_SECRET", "dev-sim-secret")
@@ -120,7 +131,7 @@ def api_ingest_campaign():
 @app.route("/api/devices/<device_id>/release", methods=["POST"])
 def api_release_device(device_id: str):
     data = request.get_json(force=True, silent=True) or {}
-    token = request.headers.get("X-Admin-Token") or data.get("token")
+    token = _extract_admin_token() or data.get("token")
     new_state = str(data.get("new_state", "Normal"))
     ok, msg = trust_mgr.admin_release(device_id, token, new_state=new_state)
     return jsonify({"ok": ok, "message": msg}), (200 if ok else 403)
@@ -151,7 +162,7 @@ def api_ingest_containment():
 @app.route("/api/devices/<device_id>/containment", methods=["POST"])
 def api_device_containment(device_id: str):
     data = request.get_json(force=True, silent=True) or {}
-    token = request.headers.get("X-Admin-Token") or data.get("token")
+    token = _extract_admin_token() or data.get("token")
     target_level = int(data.get("target_level", 0))
     ok, msg = trust_mgr.admin_containment_override(device_id, token, target_level)
     return jsonify({"ok": ok, "message": msg}), (200 if ok else 403)
@@ -213,6 +224,81 @@ def api_device_xai(device_id: str):
     if snap is None:
         return jsonify({"error": f"Unknown device {device_id}"}), 404
     return jsonify(build_device_xai(snap))
+
+
+@app.route("/api/eval/summary")
+def api_eval_summary():
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    eval_base_v1 = os.environ.get("MQPILOT_V1_EVAL_DIR", "/data/stage9_eval")
+    eval_base_v2 = os.environ.get("MQPILOT_V2_EVAL_DIR", "/data/v2_eval")
+    ml_base = os.environ.get("MQPILOT_CLOUD_ML_DIR", "/data/v2_cloud_ml")
+
+    v1_tr_ok, v1_tr = _load_json_candidates([
+        os.path.join(eval_base_v1, "exp1_3_4_trace_replay.json"),
+        os.path.join(repo_root, "data", "stage9_eval", "exp1_3_4_trace_replay.json"),
+    ])
+    v1_e2_ok, v1_e2 = _load_json_candidates([
+        os.path.join(eval_base_v1, "exp2_counterfactuals.json"),
+        os.path.join(repo_root, "data", "stage9_eval", "exp2_counterfactuals.json"),
+    ])
+    v2_tr_ok, v2_tr = _load_json_candidates([
+        os.path.join(eval_base_v2, "v2_trace_replay.json"),
+        os.path.join(repo_root, "data", "v2_eval", "v2_trace_replay.json"),
+    ])
+    v2_e2_ok, v2_e2 = _load_json_candidates([
+        os.path.join(eval_base_v2, "v2_exp2_counterfactuals.json"),
+        os.path.join(repo_root, "data", "v2_eval", "v2_exp2_counterfactuals.json"),
+    ])
+    ml_ok, _ = _load_json_candidates([
+        os.path.join(ml_base, "comparison.json"),
+        os.path.join(repo_root, "data", "v2_cloud_ml", "comparison.json"),
+    ])
+
+    v1_h1 = (v1_e2 or {}).get("h1") or {}
+    v2_h1 = (v2_e2 or {}).get("h1") or {}
+
+    payload = {
+        "v1": {
+            "available": bool(v1_tr_ok or v1_e2_ok),
+            "trace_replay_available": v1_tr_ok,
+            "exp2_available": v1_e2_ok,
+            "freeze_tag": "prereg-freeze",
+            "verdicts": {
+                "H1": v1_h1.get("verdict") if v1_e2_ok else None,
+                "H2": ((v1_tr or {}).get("h2") or {}).get("verdict") if v1_tr_ok else None,
+                "H3_weighted": ((v1_tr or {}).get("h3_weighted") or {}).get("verdict") if v1_tr_ok else None,
+                "H3_equal": ((v1_tr or {}).get("h3_equal") or {}).get("verdict") if v1_tr_ok else None,
+            },
+            "h1_overall": v1_h1.get("overall") if v1_e2_ok else None,
+            "h1_naive_zero": v1_h1.get("naive_zero") if v1_e2_ok else None,
+            "h1_naive_level_mean": v1_h1.get("naive_level_mean") if v1_e2_ok else None,
+            "h1_reduction_pct": v1_h1.get("mae_reduction_vs_best_naive_pct") if v1_e2_ok else None,
+            "summaries": (v1_tr or {}).get("summaries") if v1_tr_ok else None,
+        },
+        "v2": {
+            "available": bool(v2_tr_ok or v2_e2_ok),
+            "trace_replay_available": v2_tr_ok,
+            "exp2_available": v2_e2_ok,
+            "freeze_tag": "v2-prereg-freeze",
+            "verdicts": {
+                "H1": v2_h1.get("verdict") if v2_e2_ok else None,
+                "H2": ((v2_tr or {}).get("h2") or {}).get("verdict") if v2_tr_ok else None,
+                "H3_weighted": ((v2_tr or {}).get("h3_weighted") or {}).get("verdict") if v2_tr_ok else None,
+                "H3_equal": ((v2_tr or {}).get("h3_equal") or {}).get("verdict") if v2_tr_ok else None,
+            },
+            "summaries": (v2_tr or {}).get("summaries") if v2_tr_ok else None,
+            "h2": (v2_tr or {}).get("h2") if v2_tr_ok else None,
+            "h2_p3_vs_p4": (v2_tr or {}).get("h2_p3_vs_p4") if v2_tr_ok else None,
+            "h3_weighted": (v2_tr or {}).get("h3_weighted") if v2_tr_ok else None,
+            "h3_equal": (v2_tr or {}).get("h3_equal") if v2_tr_ok else None,
+            "exp2_records": (v2_e2 or {}).get("records") if v2_e2_ok else None,
+            "exp2_h1": v2_h1 if v2_e2_ok else None,
+        },
+        "ml_comparison_available": ml_ok,
+    }
+    if contains_raw_payload(payload):
+        return jsonify({"error": "FR9 violation in eval summary"}), 500
+    return jsonify(payload)
 
 
 @app.route("/api/ml/comparison")
